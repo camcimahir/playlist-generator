@@ -58,7 +58,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function createLlmClient(apiKey: string): OpenAI {
-  if (apiKey.startsWith("AIza")) {
+  if (apiKey.startsWith("AIza") || apiKey.startsWith("AQ.") || !apiKey.startsWith("sk-")) {
     return new OpenAI({ apiKey, baseURL: GEMINI_OPENAI_BASE_URL, maxRetries: 0 });
   }
   return new OpenAI({ apiKey, maxRetries: 0 });

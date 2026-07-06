@@ -6,7 +6,7 @@ function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null;
 }
 
-let apiKey = "AIzaSyAxuNeB79C4gb_d5Z7tNUNMGzgv-A0VHu8";
+let apiKey = process.env.LLM_API_KEY ?? "";
 try {
   const envContent = fs.readFileSync(path.resolve(process.cwd(), ".env.local"), "utf8");
   for (const line of envContent.split("\n")) {

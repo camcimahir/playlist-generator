@@ -264,6 +264,11 @@ LLM_MODEL=gemini-2.0-flash
 Client-safe values (if any) must be prefixed `NEXT_PUBLIC_`. Secrets are read
 only inside `src/app/api/**`.
 
+**CRITICAL SECURITY & SECRET MANAGEMENT RULES FOR AI AGENTS:**
+1. **NEVER Hardcode API Keys or Secrets:** Under NO circumstances should an API key, client secret, or test token (e.g., `AIza...`, `AQ....`, `sk-...`, `mock_sk...`) be written directly into source code, test scripts (`src/bin/*`), or unit tests.
+2. **Always Read Dynamically:** All scripts, test utilities, and route handlers MUST read secrets dynamically via `process.env.LLM_API_KEY` or by parsing `.env.local` at runtime.
+3. **Gemini Key Prefixes:** Note that Google AI Studio / Google Cloud issues Gemini API keys starting with both `AIza...` and `AQ....`. When routing LLM clients in `createLlmClient`, check for both prefixes (`apiKey.startsWith("AIza") || apiKey.startsWith("AQ.") || !apiKey.startsWith("sk-")`) to ensure all valid Gemini keys route to the OpenAI-compatible bridge.
+
 ---
 
 ## 9. Local-First Session Recovery
@@ -357,7 +362,7 @@ filtered out before formatting.
 - `your_llm_api_key_here` or any `.env.example` template value
 - Empty strings or commented-out keys during debugging
 
-**This project uses a live Gemini key** (`AIza…` prefix) in local development.
+**This project uses a live Gemini key** (`AIza…` or `AQ.…` prefix) in local development.
 If `LLM_API_KEY` is switched back to a mock, `/api/categorize` and
 `npm run test:api` will fail (HTTP 500 with an explicit placeholder-key error,
 or HTTP 401 from the provider).
@@ -368,9 +373,10 @@ Rules:
    supplies a new key or asks you to update credentials.
 2. **`.env.example` stays templated** — never copy example placeholders into
    `.env.local`.
-3. **Gemini keys** (`AIza…`) route through Google's OpenAI-compatible endpoint
+3. **Gemini keys** (`AIza…` or `AQ.…`) route through Google's OpenAI-compatible endpoint
    in `src/lib/ai/categorize.ts` → `createLlmClient`. Set
    `LLM_MODEL=gemini-2.0-flash` (or another supported Gemini model id).
+4. **NEVER hardcode API keys:** Never write API keys or test tokens into source files or test utilities. Always read via `process.env.LLM_API_KEY`.
 4. **OpenAI keys** (`sk-…`) use the default OpenAI client without a custom
    base URL.
 5. **After any `.env.local` change**, restart `npm run dev` — Next.js does not
