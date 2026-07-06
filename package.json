@@ -1,0 +1,38 @@
+{
+  "name": "spotify-ai-playlists",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1",
+    "lint": "eslint",
+    "test:normalize": "tsx src/bin/test-normalize.ts",
+    "test:library": "tsx src/bin/test-library.ts",
+    "test:playlists": "tsx src/bin/test-playlists.ts",
+    "test:compression": "tsx src/bin/test-compression.ts",
+    "test:prompts": "tsx src/lib/ai/__tests__/prompts.test.ts",
+    "test:parse": "tsx src/lib/ai/__tests__/parse.test.ts",
+    "test:precluster": "tsx src/lib/ai/__tests__/precluster.test.ts",
+    "test:api": "tsx src/lib/ai/__tests__/categorize-api.test.ts",
+    "test:refine": "tsx src/lib/ai/__tests__/refine-api.test.ts",
+    "test:step3": "tsx src/bin/test-normalize.ts && next dev -H 127.0.0.1"
+  },
+  "dependencies": {
+    "next": "16.2.10",
+    "openai": "^6.45.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.10",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.0",
+    "typescript": "^5"
+  }
+}

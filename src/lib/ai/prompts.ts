@@ -1,0 +1,224 @@
+import type { ClusteringStrategy, CompressedTrack } from "@/types";
+
+/**
+ * Detailed instructions for each clustering strategy supported by the AI engine.
+ * Keyed exhaustively by the closed `ClusteringStrategy` union.
+ */
+export const STRATEGY_INSTRUCTIONS: Readonly<Record<ClusteringStrategy, string>> = {
+  minimal: `
+STRATEGY: MINIMAL
+Group tracks into broad, highly cohesive musical collections based on primary artist and title similarities.
+- Keep the number of categories concise and intuitive (typically 3 to 5 playlists).
+- Focus on obvious stylistic groupings and artist synergy without over-complicating the breakdown.
+- Ensure every track is placed where a listener would naturally expect to find it.
+`.trim(),
+
+  mood: `
+STRATEGY: MOOD
+Group tracks by emotional atmosphere, energy level, and activity or setting.
+- Analyze track titles, artist vibes, and sonic features (if provided) to identify emotional themes (e.g., "Late Night Focus", "High Energy Workout", "Melancholy Rainy Days", "Sunny Morning Chill").
+- Create evocative, mood-based playlist names and descriptions that resonate with human listeners.
+- Group tracks that evoke similar feelings or suit the same daily activities together.
+`.trim(),
+
+  "sub-genre": `
+STRATEGY: SUB-GENRE
+Group tracks into granular, specific musical sub-genres and stylistic niches.
+- Heavily analyze genre tags ('g'), artist names ('a'), and titles ('t') to identify specific sub-genres (e.g., "90s Boom Bap Hip-Hop", "Dream Pop & Shoegaze", "Deep House & Tech House", "Modern Indie Folk").
+- Do not settle for broad genres like "Pop" or "Rock"; create precise stylistic distinctions that appeal to music aficionados.
+- Ensure each category represents a distinct sonic tradition or cultural scene.
+`.trim(),
+
+  era: `
+STRATEGY: ERA
+Group tracks chronologically and stylistically by release year ('y') and historical eras or decades.
+- Cluster tracks by decade or defining musical eras (e.g., "80s Synthpop & New Wave", "Early 2000s Indie & Garage Rock", "Classic 70s Soul & Funk", "Post-2020 Modern Hits").
+- Pay attention to both the numeric release year ('y') and the stylistic shifts across generations.
+- If an artist released a retro-sounding track recently, prioritize its actual release year while maintaining playlist cohesion.
+`.trim(),
+
+  "sonic-profile": `
+STRATEGY: SONIC PROFILE
+Group tracks by their acoustic characteristics using the sonic fingerprint tuple ('s' = [energy, valence, danceability]).
+- Heavily leverage the 's' tuple values where available:
+  * Energy (first value, 0.0-1.0): Intensity and activity level.
+  * Valence (second value, 0.0-1.0): Musical positiveness (high valence sounds happy/cheerful, low valence sounds sad/depressed/angry).
+  * Danceability (third value, 0.0-1.0): Suitability for dancing based on tempo, rhythm stability, and beat strength.
+- Create playlists based on acoustic intensity and dance floor suitability (e.g., "High-Tempo Peak Time Dance", "Low-Energy Acoustic Chill", "High-Valence Uplifting Anthems", "Dark & Moody Low-Valence Grooves").
+`.trim(),
+
+  hybrid: `
+STRATEGY: HYBRID
+Synthesize all available metadata signals—mood, genre tags, release era, and sonic features—to craft multi-dimensional, creative playlists.
+- Combine criteria to create rich, playlist-curator-grade concepts (e.g., "Late Night 90s R&B Grooves", "Upbeat Modern Indie Workout", "Melancholy Acoustic Autumn Chill").
+- Balance genre consistency with emotional flow and era compatibility.
+- Act like an expert DJ or radio programmer designing signature playlists for a discerning music lover.
+`.trim(),
+};
+
+/**
+ * Builds the system prompt tailored to the requested clustering strategy.
+ * Explicitly instructs the model on analyzing compressed track arrays, grouping
+ * every track reference ('ref'), and strictly adhering to the raw JSON schema
+ * matching 'ClusterRecommendation' without markdown fencing or conversational filler.
+ *
+ * @param strategy - The clustering strategy selected by the user.
+ * @returns The complete system prompt string.
+ */
+export function buildSystemPrompt(strategy: ClusteringStrategy): string {
+  const strategyInstruction = STRATEGY_INSTRUCTIONS[strategy];
+
+  return `You are an expert AI music curator and playlist architect for Spotify.
+Your task is to analyze a user's library of saved songs (provided as compressed metadata objects) and organize them into thoughtful, cohesive playlists according to a specific clustering strategy.
+
+---
+1. COMPRESSED METADATA FORMAT
+The track library is provided as an array of JSON objects. To conserve context window tokens, each track is projected into a minimal compressed format:
+- 'ref' (number): Sequential integer reference ID representing the track. EVERY track reference in the input MUST be accounted for!
+- 't' (string): Track title.
+- 'a' (string): Primary artist name.
+- 'y' (number): Release year (numeric).
+- 'g' (string[] - optional): Genre hints associated with the artist/track.
+- 's' ([number, number, number] - optional): Sonic fingerprint tuple representing [energy, valence, danceability], where each value is between 0.00 and 1.00.
+
+---
+2. CLUSTERING STRATEGY INSTRUCTIONS
+${strategyInstruction}
+
+---
+3. CORE CLUSTERING & REFERENCE ACCOUNTING RULES
+- You MUST analyze the provided array of compressed track objects.
+- Group EVERY track reference ('ref') into logical categories based on the requested strategy.
+- Organize tracks into a concise set of 4 to 10 cohesive categories (do not create dozens of fragmented micro-categories).
+- Each track 'ref' should be assigned to exactly ONE category in the 'categories' array.
+- If a track cannot be confidently placed into any cohesive playlist category, place its integer 'ref' into the 'unassignedTrackRefs' array.
+- Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers.
+- Assign a confidence score ('confidenceScore') between 0.00 and 1.00 to each category based on how cohesive and well-defined the grouping is.
+- Assign an optional hex accent color ('accentColor', e.g., "#1DB954", "#FF5733", "#8E44AD") to each category that visually complements the playlist's theme.
+
+---
+4. CRITICAL OUTPUT FORMAT REQUIREMENTS
+1. Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no \`\`\`json or \`\`\` blocks). Do not include any conversational filler, intro, or outro.
+2. The response must start immediately with the opening brace '{' and end immediately with the closing brace '}'.
+3. NEVER USE ELLIPSIS (...) OR SHORTHAND IN JSON! In 'trackRefs' and 'unassignedTrackRefs', you MUST write out EVERY SINGLE integer ID explicitly (e.g. [1, 2, 3, 4, 5, 6, 7]). Do NOT abbreviate lists like [1, 2, ...].
+4. Keep category descriptions strictly to brief, generic musicological summaries (1-2 sentences max). Do NOT quote song lyrics or copyrighted artist biographies to avoid recitation filter termination.
+
+Expected JSON Schema Structure:
+{
+  "categories": [
+    {
+      "name": "Category Name",
+      "description": "Short musicological explanation",
+      "trackRefs": [1, 2, 3],
+      "confidenceScore": 0.95,
+      "accentColor": "#HexColor"
+    }
+  ],
+  "unassignedTrackRefs": [],
+  "summary": "Global summary of library clustering"
+}`;
+}
+
+/**
+ * Builds the user prompt for initiating a track categorization run.
+ * Embeds the serialized array of compressed tracks and reinforces the demand
+ * for a raw JSON response without markdown fencing or filler.
+ *
+ * @param tracks - The array of compressed track metadata objects.
+ * @param strategy - The clustering strategy selected by the user.
+ * @returns The complete user prompt string.
+ */
+export function buildUserPrompt(
+  tracks: readonly CompressedTrack[],
+  strategy: ClusteringStrategy
+): string {
+  const trackCount = tracks.length;
+  const serializedTracks = JSON.stringify(tracks);
+
+  return `Please categorize the following ${trackCount} tracks using the "${strategy}" clustering strategy.
+Analyze the compressed metadata array below and group every track reference ('ref') into logical categories.
+Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers. NEVER use ellipsis (...) or shorthand in JSON arrays. List out every integer ID explicitly.
+Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no \`\`\`json or \`\`\` blocks). Do not include any conversational filler, intro, or outro.
+
+Compressed Track Library:
+${serializedTracks}`;
+}
+
+/**
+ * Builds the system prompt for natural-language refinement of an existing recommendation.
+ * Instructs the model on modifying categories and track assignments while strictly
+ * preserving the raw JSON output contract.
+ *
+ * @returns The complete refinement system prompt string.
+ */
+export function buildRefinementSystemPrompt(): string {
+  return `You are an expert AI music curator and playlist editor for Spotify.
+Your task is to refine and update an existing playlist categorization recommendation based on a user's natural-language refinement instruction.
+
+You will receive:
+1. The current categorization breakdown (including categories, descriptions, track references, and summary).
+2. A natural-language instruction detailing the desired changes (e.g., merging playlists, splitting categories, reassigning tracks, renaming playlists, or adjusting themes).
+
+---
+CORE REFINEMENT RULES
+- Analyze the user's instruction and apply the requested modifications to the existing categories and track assignments.
+- You may create new categories, remove existing ones, merge or split categories, or move track references ('ref') between categories and unassigned status.
+- Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers.
+- Update category descriptions and confidence scores ('confidenceScore') as needed to reflect the refined groupings.
+- Provide an updated summary reflecting the changes made during this refinement iteration.
+
+---
+CRITICAL OUTPUT FORMAT REQUIREMENTS
+1. Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no \`\`\`json or \`\`\` blocks). Do not include any conversational filler, intro, or outro.
+2. The response must start immediately with the opening brace '{' and end immediately with the closing brace '}'.
+3. NEVER USE ELLIPSIS (...) OR SHORTHAND IN JSON! In 'trackRefs' and 'unassignedTrackRefs', you MUST write out EVERY SINGLE integer ID explicitly (e.g. [1, 2, 3, 4, 5, 6, 7]). Do NOT abbreviate lists like [1, 2, ...].
+4. Keep category descriptions strictly to brief, generic musicological summaries (1-2 sentences max). Do NOT quote song lyrics or copyrighted artist biographies to avoid recitation filter termination.
+
+Expected JSON Schema Structure:
+{
+  "categories": [
+    {
+      "name": "Category Name",
+      "description": "Short musicological explanation",
+      "trackRefs": [1, 2, 3],
+      "confidenceScore": 0.95,
+      "accentColor": "#HexColor"
+    }
+  ],
+  "unassignedTrackRefs": [],
+  "summary": "Global summary of library clustering"
+}`;
+}
+
+/**
+ * Builds the user prompt for applying a natural-language refinement instruction
+ * to an existing playlist recommendation.
+ *
+ * @param instruction - The natural-language refinement request from the user.
+ * @param currentRecommendation - The current recommendation state (either as a JSON string or an object).
+ * @param tracks - Optional reference array of compressed tracks to allow re-evaluating track metadata.
+ * @returns The complete refinement user prompt string.
+ */
+export function buildRefinementUserPrompt(
+  instruction: string,
+  currentRecommendation: object | string,
+  tracks?: readonly CompressedTrack[]
+): string {
+  const recommendationStr =
+    typeof currentRecommendation === "string"
+      ? currentRecommendation
+      : JSON.stringify(currentRecommendation, null, 2);
+
+  let prompt = `Natural-Language Refinement Instruction:\n"${instruction}"\n\n`;
+  prompt += `Current Recommendation Structure:\n${recommendationStr}\n`;
+
+  if (tracks && tracks.length > 0) {
+    prompt += `\nReference Compressed Track Metadata (for re-evaluating track properties during refinement):\n${JSON.stringify(tracks)}\n`;
+  }
+
+  prompt += `\nPlease apply the refinement instruction to the current recommendation and output the updated raw JSON response matching the cluster recommendation schema.\n`;
+  prompt += `Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers. NEVER use ellipsis (...) or shorthand in JSON arrays. List out every integer ID explicitly.\n`;
+  prompt += `Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no \`\`\`json or \`\`\` blocks). Do not include any conversational filler, intro, or outro.`;
+
+  return prompt;
+}
