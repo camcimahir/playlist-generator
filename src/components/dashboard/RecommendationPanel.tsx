@@ -9,7 +9,7 @@ import type {
   SpotifyTrackId,
 } from "@/types";
 import { DragDropContext, type DropResult } from "@hello-pangea/dnd";
-import { useSessionDispatch } from "@/context/SessionContext";
+import { useSession, useSessionDispatch } from "@/context/SessionContext";
 import { CategoryCard } from "./CategoryCard";
 import { RefinementBar } from "./RefinementBar";
 import { ExportExecutionPanel } from "./ExportExecutionPanel";
@@ -57,7 +57,9 @@ export function RecommendationPanel({
   onMoveTrack,
   className = "",
 }: RecommendationPanelProps): ReactElement {
+  const session = useSession();
   const dispatch = useSessionDispatch();
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
 
   const handleDragEnd = (result: DropResult): void => {
     const { destination, source, draggableId } = result;
@@ -226,12 +228,101 @@ export function RecommendationPanel({
                 {totalPlaylists} playlists · organized by {recommendation.strategy}
               </p>
             </div>
-            <span
-              className="rounded-full border border-zinc-700/50 bg-zinc-900 px-3 py-1 text-xs font-mono text-zinc-500"
-              title="AI model used for this run"
-            >
-              {recommendation.model}
-            </span>
+            <div className="flex items-center gap-3">
+              {/* Previous Runs History Selector */}
+              {session.recommendations.length > 0 && (
+                <div className="relative inline-block text-left">
+                  {historyOpen && (
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setHistoryOpen(false)}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(!historyOpen)}
+                    className="flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900/90 px-3.5 py-1.5 text-xs font-semibold text-zinc-200 shadow-md backdrop-blur-md transition-all hover:border-[#1DB954] hover:bg-zinc-800 hover:text-white cursor-pointer"
+                  >
+                    <svg className="h-3.5 w-3.5 text-[#1DB954]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span>Previous Runs</span>
+                    <span className="rounded-full bg-black/40 px-2 py-0.5 text-[10px] font-bold text-[#1DB954]">
+                      {session.recommendations.length}
+                    </span>
+                    <svg className={`h-3.5 w-3.5 transition-transform duration-200 ${historyOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </button>
+                  {historyOpen && (
+                    <div className="absolute right-0 mt-2 w-80 origin-top-right rounded-2xl border border-zinc-700/80 bg-zinc-950/95 p-2 shadow-2xl backdrop-blur-xl z-50 animate-in fade-in-80 zoom-in-95 duration-150">
+                      <div className="px-3 py-2 border-b border-zinc-800/80 mb-1">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">Run History</h4>
+                        <p className="text-[11px] text-zinc-500">Select a timestamped run to restore layout instantly</p>
+                      </div>
+                      <div className="max-h-64 overflow-y-auto space-y-1 divide-y divide-zinc-800/40 scrollbar-thin scrollbar-thumb-zinc-800">
+                        {[...session.recommendations].reverse().map((rec, revIndex) => {
+                          const index = session.recommendations.length - 1 - revIndex;
+                          const isCurrent = rec.id === (session.activeRecommendationId ?? recommendation.id);
+                          const runNumber = index + 1;
+                          const dateObj = new Date(rec.createdAt);
+                          const timeStr = !isNaN(dateObj.getTime()) ? dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : rec.createdAt;
+                          const dateStr = !isNaN(dateObj.getTime()) ? dateObj.toLocaleDateString([], { month: 'short', day: 'numeric' }) : "";
+                          return (
+                            <button
+                              key={rec.id}
+                              type="button"
+                              onClick={() => {
+                                dispatch({ type: "SET_ACTIVE_RECOMMENDATION", payload: { recommendationId: rec.id } });
+                                setHistoryOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between p-3 rounded-xl text-left transition-all cursor-pointer ${
+                                isCurrent
+                                  ? "bg-[#1DB954]/15 border border-[#1DB954]/40 text-white shadow-sm"
+                                  : "hover:bg-zinc-900/80 text-zinc-300 border border-transparent"
+                              }`}
+                            >
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className={`text-xs font-bold ${isCurrent ? "text-[#1DB954]" : "text-zinc-200"}`}>
+                                    Run #{runNumber}
+                                  </span>
+                                  <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
+                                    {rec.strategy}
+                                  </span>
+                                  {isCurrent && (
+                                    <span className="rounded-full bg-[#1DB954] px-1.5 py-0.5 text-[9px] font-extrabold text-black uppercase tracking-wider">
+                                      Active
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                                  <span>{dateStr ? `${dateStr} at ` : ""}{timeStr}</span>
+                                  <span>·</span>
+                                  <span>{rec.categories.length} playlists</span>
+                                </div>
+                              </div>
+                              {isCurrent && (
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1DB954] text-black text-xs font-bold">
+                                  ✓
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              <span
+                className="rounded-full border border-zinc-700/50 bg-zinc-900 px-3 py-1 text-xs font-mono text-zinc-500"
+                title="AI model used for this run"
+              >
+                {recommendation.model}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">

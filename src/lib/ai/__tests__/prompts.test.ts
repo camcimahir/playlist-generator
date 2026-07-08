@@ -180,9 +180,40 @@ console.log("-------------------------------------------------------------------
 console.log(refUserPrompt);
 console.log("--------------------------------------------------------------------------------\n");
 
+// --- STEP 4: Verify Strict Exclusion Mode vs High Recall Mode ---
+console.log("🧪 Step 4: Inspecting & Verifying Strict Exclusion Mode (strictMode: true vs false)...");
+
+const strictSys = buildSystemPrompt("mood", { strictMode: true });
+const recallSys = buildSystemPrompt("mood", { strictMode: false });
+
+assertContains("buildSystemPrompt(mood, { strictMode: true })", strictSys, "uncompromisingly strict, highly conservative music archivist", "Strict Archivist Persona");
+assertContains("buildSystemPrompt(mood, { strictMode: true })", strictSys, "at least 90% certainty, you MUST REJECT IT", "90% Certainty Rule");
+
+assertContains("buildSystemPrompt(mood, { strictMode: false })", recallSys, "comprehensive library distributor. Your goal is high recall", "High Recall Persona");
+assertContains("buildSystemPrompt(mood, { strictMode: false })", recallSys, "place it in the closest matching category instead of leaving it unassigned", "Forced Distribution Rule");
+
+const strictUser = buildUserPrompt(mockCompressedTracks, "mood", { strictMode: true });
+const recallUser = buildUserPrompt(mockCompressedTracks, "mood", { strictMode: false });
+
+assertContains("buildUserPrompt(..., { strictMode: true })", strictUser, "with extreme selectivity and precision", "Strict Selectivity User Prompt Rule");
+assertContains("buildUserPrompt(..., { strictMode: false })", recallUser, "with the goal of high recall", "High Recall User Prompt Rule");
+
+const strictRefSys = buildRefinementSystemPrompt(3, true);
+const recallRefSys = buildRefinementSystemPrompt(3, false);
+
+assertContains("buildRefinementSystemPrompt(3, true)", strictRefSys, "any track that does not match a category with at least 90% certainty must be left unassigned", "Strict Refinement System Rule");
+assertContains("buildRefinementSystemPrompt(3, false)", recallRefSys, "comprehensive library distributor. Your goal is high recall", "High Recall Refinement System Rule");
+
+const strictRefUser = buildRefinementUserPrompt(refInstruction, mockRecommendation, mockCompressedTracks, true);
+const recallRefUser = buildRefinementUserPrompt(refInstruction, mockRecommendation, mockCompressedTracks, false);
+
+assertContains("buildRefinementUserPrompt(..., true)", strictRefUser, "only place tracks into categories if they match with at least 90% certainty", "Strict Refinement User Rule");
+assertContains("buildRefinementUserPrompt(..., false)", recallRefUser, "Your goal is high recall", "High Recall Refinement User Rule");
+
 if (failed) {
   console.error("❌ Physical verification failed: One or more guardrails were violated.");
   process.exit(1);
 } else {
-  console.log("✨ All 3 Critical Guardrails & Layout Inspections Passed Successfully!");
+  console.log("✨ All 4 Critical Guardrails & Layout Inspections Passed Successfully!");
 }
+

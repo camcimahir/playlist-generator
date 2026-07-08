@@ -66,6 +66,7 @@ function isUserSessionShape(value: unknown): value is UserSession {
     "customParams" in value &&
     isUnknownRecord(value.customParams) &&
     typeof value.customParams.allowOverlaps === "boolean" &&
+    typeof value.customParams.strictMode === "boolean" &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string"
   );
@@ -105,6 +106,17 @@ const SESSION_MIGRATIONS: Readonly<Record<number, SessionMigration>> = {
         selectedSourceIds: Array.isArray(syncStatus.selectedSourceIds)
           ? syncStatus.selectedSourceIds
           : ["liked-songs"],
+      },
+    };
+  },
+  3: (raw) => {
+    const customParams = isUnknownRecord(raw.customParams) ? raw.customParams : {};
+    return {
+      ...raw,
+      version: 4,
+      customParams: {
+        ...customParams,
+        strictMode: typeof customParams.strictMode === "boolean" ? customParams.strictMode : true,
       },
     };
   },

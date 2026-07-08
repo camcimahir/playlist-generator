@@ -14,6 +14,7 @@ import { clearSession } from "@/context/persistence";
 import { readNdjsonStream } from "@/context/streaming";
 import { SyncProgressBar } from "./SyncProgressBar";
 import { AudioFeatureToggle } from "./AudioFeatureToggle";
+import { CustomizationPanel } from "@/components/dashboard";
 
 export interface LibraryIngestionPanelProps {
   readonly onStartSync?: (hydrateAudioFeatures: boolean, selectedSourceIds?: readonly string[]) => void;
@@ -21,6 +22,7 @@ export interface LibraryIngestionPanelProps {
     strategy: ClusteringStrategy,
     hydrateAudioFeatures: boolean
   ) => void;
+  readonly onCategorizationStateChange?: (isCategorizing: boolean) => void;
   readonly className?: string;
 }
 
@@ -36,6 +38,7 @@ interface SyncMetaPayload {
   readonly skippedCount: number;
   readonly pagesFetched: number;
   readonly hydrated: boolean;
+  readonly sonicProfileDisabled?: boolean;
 }
 
 interface LibraryStreamResult {
@@ -100,6 +103,7 @@ const STRATEGY_CHOICES: readonly {
 export function LibraryIngestionPanel({
   onStartSync,
   onTriggerCategorization,
+  onCategorizationStateChange,
   className = "",
 }: LibraryIngestionPanelProps): ReactElement {
   const session = useSession();
@@ -119,6 +123,12 @@ export function LibraryIngestionPanel({
   const [newTitleInput, setNewTitleInput] = useState<string>("");
   const hasLoadedSourcesRef = useRef<boolean>(false);
 
+  useEffect(() => {
+    if (onCategorizationStateChange !== undefined) {
+      onCategorizationStateChange(isCategorizing);
+    }
+  }, [isCategorizing, onCategorizationStateChange]);
+
   const { syncStatus, tracks, customParams } = session;
   const { targetCategoryCount, customCategoryTitles = [], allowOverlaps } = customParams;
   const cachedTracksCount = Object.keys(tracks).length;
@@ -130,6 +140,7 @@ export function LibraryIngestionPanel({
 
   const availableSources = syncStatus.availableSources ?? [];
   const selectedSourceIds = syncStatus.selectedSourceIds ?? ["liked-songs"];
+  const isSonicDisabled = syncStatus.sonicProfileDisabled === true || syncReport?.sonicProfileDisabled === true;
 
   // The source picker starts open until music is loaded, then collapses to a summary.
   const isSourcesExpanded = sourcesOpen ?? !hasTracks;
@@ -288,11 +299,15 @@ export function LibraryIngestionPanel({
                 tracksLoaded: result.value.length,
                 totalTracks: result.syncMeta?.spotifyReportedTotal ?? result.value.length,
                 lastError: null,
+                sonicProfileDisabled: result.syncMeta?.sonicProfileDisabled ?? false,
               },
             },
           });
           if (result.syncMeta !== undefined) {
             setSyncReport(result.syncMeta);
+            if (result.syncMeta.sonicProfileDisabled === true) {
+              setSelectedStrategy((prev) => (prev === "sonic-profile" || prev === "hybrid" ? "mood" : prev));
+            }
           }
           setSourcesOpen(false);
         }
@@ -713,21 +728,36 @@ export function LibraryIngestionPanel({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {STRATEGY_CHOICES.map((choice) => {
               const isSelected = selectedStrategy === choice.id;
+              const isChoiceDisabled = isSyncing || isCategorizing || (choice.needsAudioFeatures === true && isSonicDisabled);
               return (
                 <button
                   key={choice.id}
                   type="button"
-                  onClick={() => handleSelectStrategy(choice)}
-                  disabled={isSyncing || isCategorizing}
-                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? "border-[#1DB954] bg-[#1DB954]/10"
-                      : "border-zinc-800 bg-zinc-900/40 hover:border-zinc-700 hover:bg-zinc-900"
+                  onClick={() => !isChoiceDisabled && handleSelectStrategy(choice)}
+                  disabled={isChoiceDisabled}
+                  title={
+                    choice.needsAudioFeatures === true && isSonicDisabled
+                      ? "Sonic strategies are temporarily disabled because Spotify has restricted public access to structural audio analysis features."
+                      : undefined
+                  }
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors ${
+                    isChoiceDisabled
+                      ? "opacity-40 cursor-not-allowed border-zinc-800 bg-zinc-950"
+                      : isSelected
+                        ? "border-[#1DB954] bg-[#1DB954]/10 cursor-pointer"
+                        : "border-zinc-800 bg-zinc-900/40 hover:border-zinc-700 hover:bg-zinc-900 cursor-pointer"
                   }`}
                 >
-                  <span className={`text-sm font-semibold ${isSelected ? "text-[#1DB954]" : "text-zinc-200"}`}>
-                    {choice.label}
-                  </span>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className={`text-sm font-semibold ${isSelected ? "text-[#1DB954]" : "text-zinc-200"}`}>
+                      {choice.label}
+                    </span>
+                    {choice.needsAudioFeatures === true && isSonicDisabled && (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-400 uppercase tracking-wider">
+                        Disabled
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[11px] leading-snug text-zinc-400">{choice.hint}</span>
                 </button>
               );
@@ -783,6 +813,8 @@ export function LibraryIngestionPanel({
               />
             </label>
           </div>
+
+          <CustomizationPanel disabled={isCategorizing} />
 
           {/* Advanced options */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/20">

@@ -94,6 +94,7 @@ export function RefinementBar({
           tracks: Object.values(trackMap),
           currentState: activeRec,
           instruction: trimmed,
+          strictMode: session.customParams.strictMode,
         }),
       });
 

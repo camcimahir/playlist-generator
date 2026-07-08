@@ -15,6 +15,9 @@
  *
  * Run via: npx tsx src/lib/ai/__tests__/refine-api.test.ts
  */
+import fs from "fs";
+import path from "path";
+import { signCookieValue, SESSION_TOKENS_COOKIE } from "../../spotify/auth";
 import type {
   CategoryId,
   ClusterRecommendation,
@@ -30,6 +33,31 @@ console.log("🚀 Initiating Live API Integration Test for AI Refinement (Step 1
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function getSignedTestCookie(): Promise<string> {
+  let secret = process.env.SPOTIFY_CLIENT_SECRET ?? "";
+  if (secret.length === 0) {
+    try {
+      const envContent = fs.readFileSync(path.resolve(process.cwd(), ".env.local"), "utf8");
+      for (const line of envContent.split("\n")) {
+        if (line.startsWith("SPOTIFY_CLIENT_SECRET=")) {
+          secret = line.split("=")[1]?.trim().replace(/^["']|["']$/g, "") ?? secret;
+        }
+      }
+    } catch {}
+  }
+  if (secret.length === 0) {
+    secret = "fallback_test_secret_for_cookie_signing";
+  }
+  const mockTokens = {
+    accessToken: "mock_access_token",
+    refreshToken: "mock_refresh_token",
+    tokenType: "Bearer",
+    expiresAt: Date.now() + 3600000,
+    scopes: ["user-library-read", "playlist-read-private", "playlist-read-collaborative"],
+  };
+  return signCookieValue(JSON.stringify(mockTokens), secret);
 }
 
 /**
@@ -145,6 +173,7 @@ async function runIntegrationTest(): Promise<void> {
   const mockCurrentState = constructMockCurrentState(mockTracks);
   const instruction =
     "Merge all hip-hop and R&B into a single 'Late Night Vibes' category. Do not leave any tracks unassigned.";
+  const signedCookie = await getSignedTestCookie();
 
   console.log("📋 Before State (Current Recommendation):");
   for (const cat of mockCurrentState.categories) {
@@ -160,7 +189,10 @@ async function runIntegrationTest(): Promise<void> {
   try {
     response = await fetch(targetUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `${SESSION_TOKENS_COOKIE}=${signedCookie}`,
+      },
       body: JSON.stringify({
         tracks: mockTracks,
         currentState: mockCurrentState,
@@ -184,15 +216,12 @@ async function runIntegrationTest(): Promise<void> {
     const errBody = await response.text();
     console.error(`❌ [FAILED] Expected HTTP status 200 OK, got ${response.status}`);
     console.error("   Response Body:", errBody);
-    if (
-      response.status === 401 &&
-      (errBody.includes("invalid_api_key") || errBody.includes("mock_sk_"))
-    ) {
+    if (response.status === 401) {
       console.error(
-        "\n💡 Hint: POST /api/refine does not use Spotify login. This 401 is from the LLM provider.",
+        "\n💡 Hint: A 401 error could be from an invalid SESSION_TOKENS_COOKIE or from the LLM provider.",
       );
       console.error(
-        "   Set a real LLM_API_KEY in .env.local (not mock_sk_* or .env.example placeholders),",
+        "   Ensure SPOTIFY_CLIENT_SECRET and LLM_API_KEY in .env.local are set correctly,",
       );
       console.error("   then restart the dev server: npm run dev\n");
     }

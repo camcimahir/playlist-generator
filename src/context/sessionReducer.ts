@@ -26,7 +26,7 @@ import type {
  * Bump this whenever the shape of `UserSession` changes, and add a matching
  * entry to the migration registry in `persistence.ts`.
  */
-export const SESSION_SCHEMA_VERSION = 3;
+export const SESSION_SCHEMA_VERSION = 4;
 
 function nowIso(): IsoDateTimeString {
   return new Date().toISOString() as IsoDateTimeString;
@@ -61,6 +61,7 @@ export function createInitialSession(): UserSession {
     pendingRefinements: [],
     customParams: {
       allowOverlaps: false,
+      strictMode: true,
     },
     createdAt: timestamp,
     updatedAt: timestamp,

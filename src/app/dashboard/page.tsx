@@ -1,13 +1,35 @@
-import type { ReactElement } from "react";
+"use client";
+
+import { useState, type ReactElement } from "react";
 import { Header, Footer } from "@/components/common";
 import { LibraryIngestionPanel } from "@/components/library";
 import { DashboardRecommendations } from "@/components/dashboard";
+import { useSession } from "@/context/SessionContext";
+import { useWindowInterceptor } from "@/hooks";
 
 /**
  * Curation dashboard page rendering library ingestion status,
  * audio feature controls, and AI clustering triggers.
  */
 export default function DashboardPage(): ReactElement {
+  const session = useSession();
+  const [isCategorizing, setIsCategorizing] = useState<boolean>(false);
+
+  const isSyncing =
+    session.syncStatus.phase === "authenticating" ||
+    session.syncStatus.phase === "fetching-library" ||
+    session.syncStatus.phase === "hydrating-features";
+
+  const isOptimizing = session.pendingRefinements.length > 0;
+
+  const isProcessing = isSyncing || isCategorizing || isOptimizing;
+
+  useWindowInterceptor({
+    isProcessing,
+    warningMessage:
+      "An active AI reorganization or library synchronization is running. Closing the page will drop your current layout progress.",
+  });
+
   return (
     <div className="flex min-h-screen flex-col bg-black text-zinc-100 font-sans selection:bg-[#1DB954] selection:text-black">
       <Header />
@@ -21,10 +43,11 @@ export default function DashboardPage(): ReactElement {
           </p>
         </div>
 
-        <LibraryIngestionPanel />
+        <LibraryIngestionPanel onCategorizationStateChange={setIsCategorizing} />
         <DashboardRecommendations />
       </main>
       <Footer />
     </div>
   );
 }
+

@@ -354,6 +354,8 @@ export interface RefineOptions {
   readonly instruction: string;
   /** The base ClusterRecommendation state before refinement. */
   readonly currentState: ClusterRecommendation;
+  /** Whether strict mode is enabled for categorization filtering. */
+  readonly strictMode?: boolean;
 }
 
 /**
@@ -429,13 +431,13 @@ export async function refineClusters(
   };
 
   const totalRefs = compressed.length;
-  const systemPrompt = buildRefinementSystemPrompt(totalRefs);
+  const systemPrompt = buildRefinementSystemPrompt(totalRefs, options.strictMode);
 
   // For delta protocol on large libraries, omit full compressed track metadata
   // to save input tokens — category names + ref lists give sufficient context
   const userPrompt = useDeltaProtocol
-    ? buildRefinementUserPrompt(options.instruction, llmCurrentState)
-    : buildRefinementUserPrompt(options.instruction, llmCurrentState, compressed);
+    ? buildRefinementUserPrompt(options.instruction, llmCurrentState, undefined, options.strictMode)
+    : buildRefinementUserPrompt(options.instruction, llmCurrentState, compressed, options.strictMode);
 
   const openai = createLlmClient(options.apiKey);
   let rawContent = "";

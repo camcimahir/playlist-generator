@@ -269,6 +269,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   let finalTracks: readonly SpotifyTrack[] = scrapedTracks;
   let didHydrate = false;
+  let sonicProfileDisabled = false;
   if (shouldHydrate) {
     const hydratedResult = await hydrateAudioFeatures(finalTracks, tokens.accessToken);
     if (!hydratedResult.ok) {
@@ -277,6 +278,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           "[api/library] Audio-feature hydration unavailable; continuing with minimal metadata:",
           hydratedResult.error.message,
         );
+        sonicProfileDisabled = true;
       } else {
         const status = hydratedResult.error.httpStatus ?? 502;
         return appErrorResponse(hydratedResult.error, status);
@@ -297,6 +299,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         skippedCount,
         pagesFetched,
         hydrated: didHydrate,
+        sonicProfileDisabled,
       },
     },
     { status: 200 },
@@ -427,6 +430,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
               let finalTracks: readonly SpotifyTrack[] = scrapedTracks;
               let didHydrate = false;
+              let sonicProfileDisabled = false;
               if (shouldHydrate) {
                 writeLine({
                   type: "progress",
@@ -441,6 +445,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                       "[api/library] Audio-feature hydration unavailable in streamed sync; continuing:",
                       hydratedResult.error.message,
                     );
+                    sonicProfileDisabled = true;
                   } else {
                     writeLine({ type: "result", ok: false, error: hydratedResult.error });
                     return;
@@ -461,6 +466,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                   skippedCount,
                   pagesFetched,
                   hydrated: didHydrate,
+                  sonicProfileDisabled,
                 },
               });
             } catch (err: unknown) {
@@ -505,6 +511,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     let finalTracks: readonly SpotifyTrack[] = scrapedTracks;
     let didHydrate = false;
+    let sonicProfileDisabled = false;
     if (shouldHydrate) {
       const hydratedResult = await hydrateAudioFeatures(finalTracks, tokens.accessToken);
       if (!hydratedResult.ok) {
@@ -513,6 +520,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             "[api/library] Audio-feature hydration unavailable in POST sync; continuing:",
             hydratedResult.error.message,
           );
+          sonicProfileDisabled = true;
         } else {
           const status = hydratedResult.error.httpStatus ?? 502;
           return appErrorResponse(hydratedResult.error, status);
@@ -533,6 +541,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           skippedCount,
           pagesFetched,
           hydrated: didHydrate,
+          sonicProfileDisabled,
         },
       },
       { status: 200 },
@@ -545,11 +554,46 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const hydratedResult = await hydrateAudioFeatures(tracksToHydrate, tokens.accessToken);
   if (!hydratedResult.ok) {
+    if (hydratedResult.error.httpStatus === 403) {
+      console.warn(
+        "[api/library] Audio-feature hydration unavailable for direct track hydration; returning unhydrated tracks:",
+        hydratedResult.error.message,
+      );
+      return NextResponse.json(
+        {
+          ok: true,
+          value: tracksToHydrate,
+          syncMeta: {
+            spotifyReportedTotal: tracksToHydrate.length,
+            normalizedCount: tracksToHydrate.length,
+            skippedCount: 0,
+            pagesFetched: 0,
+            hydrated: false,
+            sonicProfileDisabled: true,
+          },
+        },
+        { status: 200 },
+      );
+    }
     const status = hydratedResult.error.httpStatus ?? 502;
     return appErrorResponse(hydratedResult.error, status);
   }
 
-  const response = NextResponse.json({ ok: true, value: hydratedResult.value } as Result<readonly SpotifyTrack[], AppError>, { status: 200 });
+  const response = NextResponse.json(
+    {
+      ok: true,
+      value: hydratedResult.value,
+      syncMeta: {
+        spotifyReportedTotal: tracksToHydrate.length,
+        normalizedCount: tracksToHydrate.length,
+        skippedCount: 0,
+        pagesFetched: 0,
+        hydrated: true,
+        sonicProfileDisabled: false,
+      },
+    },
+    { status: 200 },
+  );
   if (didRefresh) {
     await attachRefreshedCookie(response, tokens, config, request.nextUrl);
   }

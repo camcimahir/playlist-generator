@@ -10,7 +10,11 @@
  *   `Result<ClusterRecommendation, AppError>` envelope.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { createAppError } from "@/lib/spotify/auth";
+import {
+  createAppError,
+  SESSION_TOKENS_COOKIE,
+  verifySessionTokenCookie,
+} from "@/lib/spotify/auth";
 import {
   categorizeTracks,
   isPlaceholderLlmApiKey,
@@ -66,6 +70,9 @@ function isCustomCategorizationParams(value: unknown): value is CustomCategoriza
   if (value["allowOverlaps"] !== undefined && typeof value["allowOverlaps"] !== "boolean") {
     return false;
   }
+  if (value["strictMode"] !== undefined && typeof value["strictMode"] !== "boolean") {
+    return false;
+  }
   return true;
 }
 
@@ -78,6 +85,24 @@ function appErrorResponse(error: AppError, status: number): NextResponse {
 /* -------------------------------------------------------------------------- */
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const cookieSecret = process.env.SPOTIFY_CLIENT_SECRET;
+  if (!cookieSecret || cookieSecret.trim().length === 0) {
+    return appErrorResponse(
+      createAppError("Missing SPOTIFY_CLIENT_SECRET environment variable on server.", "unknown", {
+        httpStatus: 500,
+      }),
+      500
+    );
+  }
+
+  const sessionResult = await verifySessionTokenCookie(
+    request.cookies.get(SESSION_TOKENS_COOKIE)?.value,
+    cookieSecret,
+  );
+  if (!sessionResult.ok) {
+    return appErrorResponse(sessionResult.error, sessionResult.error.httpStatus ?? 401);
+  }
+
   const apiKey = process.env.LLM_API_KEY;
   const model = process.env.LLM_MODEL ?? "gemini-2.5-flash-lite";
 
@@ -171,6 +196,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         typeof customParamsObj["allowOverlaps"] === "boolean"
           ? customParamsObj["allowOverlaps"]
           : false,
+      strictMode:
+        typeof customParamsObj["strictMode"] === "boolean"
+          ? customParamsObj["strictMode"]
+          : true,
     };
   }
 

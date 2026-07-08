@@ -189,6 +189,7 @@ export interface CustomCategorizationParams {
   readonly targetCategoryCount?: number;
   readonly customCategoryTitles?: readonly string[];
   readonly allowOverlaps: boolean;
+  readonly strictMode: boolean;
 }
 
 /**
@@ -329,6 +330,7 @@ export interface LibrarySyncStatus {
   readonly updatedAt: IsoDateTimeString | null;
   readonly availableSources: readonly SpotifyPlaylistMetadata[];
   readonly selectedSourceIds: readonly string[];
+  readonly sonicProfileDisabled?: boolean;
 }
 
 /**

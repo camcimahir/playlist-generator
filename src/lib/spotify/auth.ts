@@ -431,8 +431,8 @@ const KNOWN_SPOTIFY_SCOPES: ReadonlySet<SpotifyScope> = new Set<SpotifyScope>([
   "playlist-modify-public",
 ]);
 
-function isKnownSpotifyScope(value: string): value is SpotifyScope {
-  return KNOWN_SPOTIFY_SCOPES.has(value as SpotifyScope);
+function isKnownSpotifyScope(value: unknown): value is SpotifyScope {
+  return typeof value === "string" && KNOWN_SPOTIFY_SCOPES.has(value as SpotifyScope);
 }
 
 function isRefreshTokenPayload(payload: unknown): payload is RawSpotifyRefreshResponse {
@@ -555,3 +555,93 @@ export async function refreshTokens(
     },
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Session token & cookie validation helpers                                 */
+/* -------------------------------------------------------------------------- */
+
+export const TOKEN_EXPIRY_SKEW_MS = 30_000;
+
+export function isSpotifyAuthTokens(value: unknown): value is SpotifyAuthTokens {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    typeof value.accessToken === "string" &&
+    value.accessToken.length > 0 &&
+    typeof value.refreshToken === "string" &&
+    value.refreshToken.length > 0 &&
+    value.tokenType === "Bearer" &&
+    typeof value.expiresAt === "number" &&
+    Number.isFinite(value.expiresAt) &&
+    Array.isArray(value.scopes) &&
+    value.scopes.every(isKnownSpotifyScope)
+  );
+}
+
+export function parseTokensFromCookie(rawCookieValue: string): Result<SpotifyAuthTokens, AppError> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawCookieValue) as unknown;
+  } catch (cause: unknown) {
+    return resultErr(
+      createAppError("Session token cookie is not valid JSON.", "auth/unauthorized", {
+        cause,
+        httpStatus: 401,
+      }),
+    );
+  }
+
+  if (!isSpotifyAuthTokens(parsed)) {
+    return resultErr(
+      createAppError("Session token cookie has an invalid shape.", "auth/unauthorized", {
+        cause: parsed,
+        httpStatus: 401,
+      }),
+    );
+  }
+
+  return { ok: true, value: parsed };
+}
+
+export function isTokenExpired(expiresAt: number): boolean {
+  return expiresAt <= Date.now() + TOKEN_EXPIRY_SKEW_MS;
+}
+
+export async function verifySessionTokenCookie(
+  rawCookie: string | null | undefined,
+  cookieSecret: string,
+): Promise<Result<SpotifyAuthTokens, AppError>> {
+  if (rawCookie === null || rawCookie === undefined || rawCookie.length === 0) {
+    return resultErr(
+      createAppError("No active auth session was found.", "auth/unauthorized", {
+        httpStatus: 401,
+      }),
+    );
+  }
+
+  const verifiedCookie = await verifyCookieValue(rawCookie, cookieSecret);
+  if (verifiedCookie === null) {
+    return resultErr(
+      createAppError("Auth session cookie failed integrity verification.", "auth/unauthorized", {
+        httpStatus: 401,
+      }),
+    );
+  }
+
+  const parsedTokens = parseTokensFromCookie(verifiedCookie);
+  if (!parsedTokens.ok) {
+    return parsedTokens;
+  }
+
+  if (isTokenExpired(parsedTokens.value.expiresAt)) {
+    return resultErr(
+      createAppError("Auth session token has expired.", "auth/unauthorized", {
+        httpStatus: 401,
+      }),
+    );
+  }
+
+  return { ok: true, value: parsedTokens.value };
+}
+
