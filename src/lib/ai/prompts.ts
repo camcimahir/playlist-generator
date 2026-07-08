@@ -74,13 +74,27 @@ Group tracks according to user-specified custom parameters and categories.
  */
 export function buildSystemPrompt(
   strategy: ClusteringStrategy,
-  customParams?: CustomCategorizationParams
+  customParams?: CustomCategorizationParams,
+  existingCategoryNames?: readonly string[]
 ): string {
   const strategyInstruction = STRATEGY_INSTRUCTIONS[strategy];
 
-  const targetCountRule = customParams?.targetCategoryCount
-    ? `- Organize tracks into exactly ${customParams.targetCategoryCount} cohesive categories.`
+  const targetCount = customParams?.targetCategoryCount;
+  const targetCountRule = targetCount
+    ? `- Organize tracks into exactly ${targetCount} cohesive categories.`
     : `- Organize tracks into a concise set of 4 to 10 cohesive categories (do not create dozens of fragmented micro-categories).`;
+
+  const hasExisting = existingCategoryNames !== undefined && existingCategoryNames.length > 0;
+  const reachedTarget =
+    hasExisting && targetCount !== undefined && existingCategoryNames.length >= targetCount;
+  const existingCategoriesRule = hasExisting
+    ? `\n- This library is being processed in multiple batches. Earlier batches already created these categories: ${JSON.stringify(existingCategoryNames)}.
+- STRONGLY prefer placing tracks into these existing categories, reusing the EXACT same name string (identical spelling and casing) so batches merge cleanly. Do NOT invent near-duplicate variants of an existing category name.${
+        reachedTarget
+          ? `\n- The target number of categories has already been reached. You MUST reuse ONLY the existing category names above; do not create any new category names.`
+          : `\n- Only create a brand-new category when no existing category is a reasonable fit.`
+      }`
+    : "";
 
   const overlapRule = customParams?.allowOverlaps
     ? `- You are permitted to assign a single track reference integer to multiple categories if it fits both thematically.`
@@ -117,7 +131,7 @@ ${strategyInstruction}
 - You MUST analyze the provided array of compressed track objects.
 - Group EVERY track reference ('ref') into logical categories based on the requested strategy.
 ${targetCountRule}
-${overlapRule}${customTitlesRule}
+${overlapRule}${customTitlesRule}${existingCategoriesRule}
 - If a track cannot be confidently placed into any cohesive playlist category, place its integer 'ref' into the 'unassignedTrackRefs' array.
 ${refAccountingRule}
 - Assign a confidence score ('confidenceScore') between 0.00 and 1.00 to each category based on how cohesive and well-defined the grouping is.
@@ -175,6 +189,75 @@ Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no 
 
 Compressed Track Library:
 ${serializedTracks}`;
+}
+
+/**
+ * A category summary sent to the consolidation pass. `key` is an opaque stable
+ * identifier the model must echo back inside `sourceKeys` — track refs are
+ * never re-sent, keeping the consolidation request tiny even for huge libraries.
+ */
+export interface ConsolidationInputCategory {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly trackCount: number;
+}
+
+/**
+ * Builds the system prompt for the final consolidation pass that merges the
+ * fragmented per-batch categories of a large library down to the user's
+ * target playlist count. The model only sees category names/descriptions/counts
+ * and returns a grouping plan — it never re-emits track references.
+ */
+export function buildConsolidationSystemPrompt(targetCount: number): string {
+  return `You are an expert AI music curator consolidating playlist categories for Spotify.
+A large music library was categorized in multiple batches, producing too many overlapping or fragmented categories.
+Your task is to merge these input categories into AT MOST ${targetCount} final, cohesive playlists.
+
+---
+RULES
+- You will receive an array of input categories, each with a stable "key", a "name", a "description", and a "trackCount".
+- Group related, overlapping, or duplicate input categories together into final playlists.
+- Produce AT MOST ${targetCount} final playlists. Fewer is acceptable if the material is homogeneous; more is NOT allowed.
+- Every single input "key" MUST appear in exactly ONE final playlist's "sourceKeys" array. Do not omit, duplicate, or invent keys.
+- Give each final playlist a polished, human-appealing name and a brief (1-2 sentence) musicological description that covers its merged contents.
+- Prefer merging small fragments into the most thematically similar large category.
+- Assign an optional hex accent color ("accentColor") to each final playlist.
+
+---
+CRITICAL OUTPUT FORMAT REQUIREMENTS
+1. Return ONLY raw, valid JSON — no markdown fences, no conversational filler.
+2. The response must start with '{' and end with '}'.
+3. List every key explicitly in "sourceKeys"; NEVER use ellipsis (...) or shorthand.
+
+Expected JSON Schema Structure:
+{
+  "playlists": [
+    {
+      "name": "Final Playlist Name",
+      "description": "Short musicological explanation",
+      "accentColor": "#HexColor",
+      "sourceKeys": ["cat_key_1", "cat_key_2"]
+    }
+  ]
+}`;
+}
+
+/**
+ * Builds the user prompt for the consolidation pass.
+ */
+export function buildConsolidationUserPrompt(
+  categories: readonly ConsolidationInputCategory[],
+  targetCount: number,
+  strategy: ClusteringStrategy
+): string {
+  return `The library was categorized with the "${strategy}" strategy and produced ${categories.length} fragmented categories, but the user wants at most ${targetCount} final playlists.
+Merge the following input categories into at most ${targetCount} cohesive final playlists.
+Every input "key" must appear in exactly one final playlist's "sourceKeys" array.
+Return ONLY raw, valid JSON matching the consolidation schema.
+
+Input Categories:
+${JSON.stringify(categories)}`;
 }
 
 /**

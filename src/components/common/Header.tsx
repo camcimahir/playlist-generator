@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import Link from "next/link";
 import { ConnectButton } from "./ConnectButton";
+import { SessionGuard } from "./SessionGuard";
 
 export interface HeaderProps {
   readonly className?: string;
@@ -60,6 +61,7 @@ export function Header({ className = "" }: HeaderProps): ReactElement {
           </ConnectButton>
         </div>
       </div>
+      <SessionGuard />
     </header>
   );
 }

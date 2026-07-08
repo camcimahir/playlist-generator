@@ -18,7 +18,8 @@
     "test:refine": "tsx src/lib/ai/__tests__/refine-api.test.ts",
     "test:sources": "tsx src/bin/test-sources-diagnostics.ts",
     "test:api-library": "tsx src/bin/test-api-library.ts",
-    "test:step3": "tsx src/bin/test-normalize.ts && next dev -H 127.0.0.1"
+    "test:step3": "tsx src/bin/test-normalize.ts && next dev -H 127.0.0.1",
+    "test:consolidate": "tsx src/lib/ai/__tests__/consolidate.test.ts"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^18.0.1",

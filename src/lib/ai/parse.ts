@@ -81,7 +81,7 @@ function isNumberArray(value: unknown): value is readonly number[] {
  * Also handles trailing non-JSON text after a valid JSON object by extracting
  * just the root `{...}` block via brace-depth counting.
  */
-function stripMarkdownFences(input: string): string {
+export function stripMarkdownFences(input: string): string {
   let trimmed = input.trim();
 
   // Handle markdown code fences
@@ -342,7 +342,7 @@ export function parseClusterRecommendation(
   return {
     id: recId,
     strategy,
-    categories,
+    categories: categories.filter((cat) => cat.trackIds.length > 0),
     unassignedTrackIds,
     summary,
     model,

@@ -209,30 +209,23 @@ export function CategoryCard({
       {/* Expandable Track List Section */}
       {isExpanded ? (
         <div className="border-t border-zinc-800/60 bg-black/40 px-4 pb-4 pt-3 transition-all duration-300">
-          {/* Drop Target Preparedness Hint */}
-          <div className="mb-3 flex items-center justify-between rounded-xl border border-dashed border-zinc-800/80 bg-zinc-900/40 px-3 py-2 text-xs text-zinc-400 transition-colors hover:border-zinc-700">
-            <span className="flex items-center gap-2">
-              <svg
-                className="h-3.5 w-3.5 text-[#1DB954]"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-                aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
-                />
-              </svg>
-              <span className="text-zinc-300 font-medium">
-                Drag and drop tracks to reorder or move between categories
-              </span>
-            </span>
-            <span className="font-mono text-[10px] text-zinc-500">
-              Target ID: {category.id}
-            </span>
+          {/* Drag hint */}
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-dashed border-zinc-800/80 bg-zinc-900/40 px-3 py-2 text-xs text-zinc-400">
+            <svg
+              className="h-3.5 w-3.5 text-[#1DB954]"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2}
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
+              />
+            </svg>
+            <span>Drag songs to reorder them or move them into another playlist</span>
           </div>
 
           {/* Scrollable Track List */}
@@ -436,8 +429,8 @@ export function CategoryCard({
                 </svg>
                 <span>
                   {snapshot.isDraggingOver
-                    ? `Drop song here to add to ${category.name}`
-                    : `Drop zone for ${category.name} (collapsed)`}
+                    ? `Drop to add to ${category.name}`
+                    : "Drop songs here"}
                 </span>
               </div>
               {provided.placeholder}

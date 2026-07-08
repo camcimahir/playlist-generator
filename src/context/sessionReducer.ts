@@ -157,7 +157,13 @@ export type SessionAction =
 export function sessionReducer(state: UserSession, action: SessionAction): UserSession {
   switch (action.type) {
     case "HYDRATE_SESSION":
-      return action.payload.session;
+      return {
+        ...action.payload.session,
+        recommendations: action.payload.session.recommendations.map((rec) => ({
+          ...rec,
+          categories: rec.categories.filter((cat) => cat.trackIds.length > 0),
+        })),
+      };
 
     case "RESET_SESSION":
       return createInitialSession();
@@ -262,18 +268,22 @@ function applySetRecommendation(
   recommendation: ClusterRecommendation,
   makeActive: boolean,
 ): UserSession {
-  const existingIndex = state.recommendations.findIndex((r) => r.id === recommendation.id);
+  const sanitizedRecommendation: ClusterRecommendation = {
+    ...recommendation,
+    categories: recommendation.categories.filter((cat) => cat.trackIds.length > 0),
+  };
+  const existingIndex = state.recommendations.findIndex((r) => r.id === sanitizedRecommendation.id);
   const recommendations =
     existingIndex === -1
-      ? [...state.recommendations, recommendation]
+      ? [...state.recommendations, sanitizedRecommendation]
       : state.recommendations.map((existing, index) =>
-          index === existingIndex ? recommendation : existing,
+          index === existingIndex ? sanitizedRecommendation : existing,
         );
 
   return {
     ...state,
     recommendations,
-    activeRecommendationId: makeActive ? recommendation.id : state.activeRecommendationId,
+    activeRecommendationId: makeActive ? sanitizedRecommendation.id : state.activeRecommendationId,
     updatedAt: nowIso(),
   };
 }
@@ -293,9 +303,14 @@ function replaceRecommendation(
     return state;
   }
 
-  const recommendations = state.recommendations.map((existing, i) =>
-    i === index ? updater(current) : existing,
-  );
+  const recommendations = state.recommendations.map((existing, i) => {
+    if (i !== index) return existing;
+    const updated = updater(current);
+    return {
+      ...updated,
+      categories: updated.categories.filter((cat) => cat.trackIds.length > 0),
+    };
+  });
 
   return { ...state, recommendations, updatedAt: nowIso() };
 }

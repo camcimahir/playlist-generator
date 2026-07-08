@@ -25,10 +25,10 @@ export function AudioFeatureToggle({
     >
       <div className="flex flex-col gap-1">
         <span className="text-sm font-semibold text-zinc-200 group-hover:text-white">
-          Hydrate Sonic Profile
+          Include sound analysis
         </span>
         <span className="text-xs leading-relaxed text-zinc-400">
-          Fetch Spotify audio features (energy, valence, tempo) for sonic-profile and hybrid clustering.
+          Fetch each song&apos;s energy, mood and danceability from Spotify. Recommended for the Sound and Hybrid strategies; makes loading a bit slower.
         </span>
       </div>
 

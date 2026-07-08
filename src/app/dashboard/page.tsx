@@ -14,10 +14,10 @@ export default function DashboardPage(): ReactElement {
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-12">
         <div className="flex flex-col gap-2">
           <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            Curation Dashboard
+            Organize your music
           </h1>
           <p className="text-sm text-zinc-400">
-            Manage your Liked Songs library, hydrate audio features, and review AI clustering results.
+            Load your songs, let the AI group them into playlists, then review and export to Spotify.
           </p>
         </div>
 

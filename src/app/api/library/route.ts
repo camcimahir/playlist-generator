@@ -383,8 +383,117 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     request.nextUrl.searchParams.get("hydrate") === "true" ||
     request.nextUrl.searchParams.get("features") === "true";
 
+  const wantsStream =
+    request.nextUrl.searchParams.get("stream") === "1" ||
+    (request.headers.get("accept") ?? "").includes("application/x-ndjson");
+
   if (tracksToHydrate === null || selectedSourceIds !== null) {
     const sourceIdsToSync = selectedSourceIds !== null && selectedSourceIds.length > 0 ? selectedSourceIds : ["liked-songs"];
+
+    // Streaming mode (opt-in): emits NDJSON progress lines after every fetched
+    // page, then a final `{"type":"result",...}` line. Lets the dashboard show
+    // a live percentage during long multi-source syncs.
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const accessToken = tokens.accessToken;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller): void {
+          const writeLine = (payload: unknown): void => {
+            controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+          };
+
+          void (async (): Promise<void> => {
+            try {
+              const libraryResult = await fetchLibrarySources(
+                accessToken,
+                sourceIdsToSync,
+                (tracksLoaded, totalTracks) => {
+                  writeLine({
+                    type: "progress",
+                    stage: "fetching-library",
+                    tracksLoaded,
+                    totalTracks,
+                  });
+                },
+              );
+
+              if (!libraryResult.ok) {
+                writeLine({ type: "result", ok: false, error: libraryResult.error });
+                return;
+              }
+
+              const { tracks: scrapedTracks, spotifyReportedTotal, pagesFetched } = libraryResult.value;
+              const skippedCount = Math.max(0, spotifyReportedTotal - scrapedTracks.length);
+
+              let finalTracks: readonly SpotifyTrack[] = scrapedTracks;
+              let didHydrate = false;
+              if (shouldHydrate) {
+                writeLine({
+                  type: "progress",
+                  stage: "hydrating-features",
+                  tracksLoaded: scrapedTracks.length,
+                  totalTracks: scrapedTracks.length,
+                });
+                const hydratedResult = await hydrateAudioFeatures(finalTracks, accessToken);
+                if (!hydratedResult.ok) {
+                  if (hydratedResult.error.httpStatus === 403) {
+                    console.warn(
+                      "[api/library] Audio-feature hydration unavailable in streamed sync; continuing:",
+                      hydratedResult.error.message,
+                    );
+                  } else {
+                    writeLine({ type: "result", ok: false, error: hydratedResult.error });
+                    return;
+                  }
+                } else {
+                  finalTracks = hydratedResult.value;
+                  didHydrate = true;
+                }
+              }
+
+              writeLine({
+                type: "result",
+                ok: true,
+                value: finalTracks,
+                syncMeta: {
+                  spotifyReportedTotal,
+                  normalizedCount: scrapedTracks.length,
+                  skippedCount,
+                  pagesFetched,
+                  hydrated: didHydrate,
+                },
+              });
+            } catch (err: unknown) {
+              writeLine({
+                type: "result",
+                ok: false,
+                error: createAppError(
+                  "Unexpected server error during library sync.",
+                  "spotify/request-failed",
+                  { cause: err instanceof Error ? err.message : String(err), httpStatus: 500 },
+                ),
+              });
+            } finally {
+              controller.close();
+            }
+          })();
+        },
+      });
+
+      const response = new NextResponse(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
+      if (didRefresh) {
+        await attachRefreshedCookie(response, tokens, config, request.nextUrl);
+      }
+      return response;
+    }
+
     const libraryResult = await fetchLibrarySources(tokens.accessToken, sourceIdsToSync);
     if (!libraryResult.ok) {
       const status = libraryResult.error.httpStatus ?? 502;

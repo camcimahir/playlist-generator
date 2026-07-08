@@ -11,7 +11,11 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { createAppError } from "@/lib/spotify/auth";
-import { categorizeTracks, isPlaceholderLlmApiKey } from "@/lib/ai/categorize";
+import {
+  categorizeTracks,
+  isPlaceholderLlmApiKey,
+  type CategorizeProgress,
+} from "@/lib/ai/categorize";
 import type {
   AppError,
   ClusteringStrategy,
@@ -168,6 +172,60 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           ? customParamsObj["allowOverlaps"]
           : false,
     };
+  }
+
+  // Streaming mode (opt-in): emits NDJSON progress lines while the multi-batch
+  // run executes, then a final `{"type":"result",...}` line. The default JSON
+  // response is preserved for existing clients and `npm run test:api`.
+  const wantsStream =
+    request.nextUrl.searchParams.get("stream") === "1" ||
+    (request.headers.get("accept") ?? "").includes("application/x-ndjson");
+
+  if (wantsStream) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        const writeLine = (payload: unknown): void => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        };
+
+        void (async (): Promise<void> => {
+          try {
+            const result = await categorizeTracks(tracks, {
+              apiKey,
+              model,
+              strategy: strategyVal,
+              customParams,
+              onProgress: (progress: CategorizeProgress): void => {
+                writeLine({ type: "progress", ...progress });
+              },
+            });
+            writeLine({ type: "result", ...result });
+          } catch (err: unknown) {
+            writeLine({
+              type: "result",
+              ok: false,
+              error: createAppError(
+                "Unexpected server error during AI categorization.",
+                "ai/request-failed",
+                { cause: err instanceof Error ? err.message : String(err), httpStatus: 500 },
+              ),
+            });
+          } finally {
+            controller.close();
+          }
+        })();
+      },
+    });
+
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+      },
+    });
   }
 
   const result = await categorizeTracks(tracks, {

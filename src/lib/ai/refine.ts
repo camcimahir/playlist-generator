@@ -332,7 +332,7 @@ export function applyDeltaOperations(
   return {
     id: `rec_${Math.random().toString(36).substring(2, 11)}`,
     strategy: base.strategy,
-    categories: Array.from(catMap.values()),
+    categories: Array.from(catMap.values()).filter((cat) => cat.trackIds.length > 0),
     unassignedTrackIds: unassigned,
     summary: summary || base.summary,
     model,

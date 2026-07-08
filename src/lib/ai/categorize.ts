@@ -24,9 +24,20 @@ import type {
 } from "@/types";
 import OpenAI from "openai";
 import { chunkCompressedTracks, compressTracks } from "./compression";
-import { parseClusterRecommendation } from "./parse";
+import {
+  applyConsolidationPlan,
+  deterministicConsolidate,
+  parseConsolidationPlan,
+} from "./consolidate";
+import { parseClusterRecommendation, stripMarkdownFences } from "./parse";
 import { applyPreClusteringFilter, type PreClusteringFilters } from "./precluster";
-import { buildSystemPrompt, buildUserPrompt } from "./prompts";
+import {
+  buildConsolidationSystemPrompt,
+  buildConsolidationUserPrompt,
+  buildSystemPrompt,
+  buildUserPrompt,
+  type ConsolidationInputCategory,
+} from "./prompts";
 
 /** Google Gemini keys (`AIza…`) use the OpenAI-compatible Gemini REST surface. */
 const GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
@@ -113,6 +124,23 @@ function createAppError(
 /*  Public Interfaces & Orchestrator                                           */
 /* -------------------------------------------------------------------------- */
 
+/** Hard ceiling on final playlist count when the user does not specify one. */
+const DEFAULT_MAX_CATEGORIES = 10;
+
+/** Max number of already-created category names seeded into follow-up batch prompts. */
+const MAX_SEEDED_CATEGORY_NAMES = 40;
+
+/**
+ * Live progress snapshot emitted while a categorization run executes.
+ * Surfaced to the UI (via a streaming route handler) so users see how far
+ * along a long multi-batch run is.
+ */
+export interface CategorizeProgress {
+  readonly stage: "preparing" | "categorizing" | "consolidating" | "finalizing";
+  readonly batchesCompleted: number;
+  readonly totalBatches: number;
+}
+
 export interface CategorizeOptions {
   /** Server-side LLM API key (e.g. process.env.LLM_API_KEY). */
   readonly apiKey: string;
@@ -126,6 +154,8 @@ export interface CategorizeOptions {
   readonly customFilters?: PreClusteringFilters;
   /** Optional advanced AI categorization customization parameters. */
   readonly customParams?: CustomCategorizationParams;
+  /** Optional callback reporting batch-level progress during the run. */
+  readonly onProgress?: (progress: CategorizeProgress) => void;
 }
 
 /**
@@ -196,6 +226,8 @@ export async function categorizeTracks(
     };
   }
 
+  options.onProgress?.({ stage: "preparing", batchesCompleted: 0, totalBatches: 0 });
+
   const { compressed, lookup } = compressTracks(candidates, options.strategy);
   const maxTokens = options.maxTokensEstimate ?? 3500;
   const chunks = chunkCompressedTracks(compressed, maxTokens);
@@ -215,6 +247,11 @@ export async function categorizeTracks(
     }
 
     console.log(`[AI Categorize] Processing sequential batch ${i + 1}/${chunks.length}...`);
+    options.onProgress?.({
+      stage: "categorizing",
+      batchesCompleted: i,
+      totalBatches: chunks.length,
+    });
 
     // Create a chunk-specific lookup map so parseClusterRecommendation only validates this chunk's refs
     const chunkLookup = new Map<number, SpotifyTrackId>();
@@ -225,7 +262,17 @@ export async function categorizeTracks(
       }
     }
 
-    const systemPrompt = buildSystemPrompt(options.strategy, options.customParams);
+    // Seed follow-up batches with the category names created so far so the
+    // model reuses them instead of inventing near-duplicates per batch —
+    // without this, a 10-playlist target multiplies across every batch.
+    const existingCategoryNames =
+      i === 0
+        ? undefined
+        : Array.from(
+            new Set(chunkResults.flatMap((rec) => rec.categories.map((cat) => cat.name)))
+          ).slice(0, MAX_SEEDED_CATEGORY_NAMES);
+
+    const systemPrompt = buildSystemPrompt(options.strategy, options.customParams, existingCategoryNames);
     const userPrompt = buildUserPrompt(chunk, options.strategy, options.customParams);
 
     let rawContent = "";
@@ -391,9 +438,50 @@ function synthesizeMultiChunkSummary(summaries: readonly string[]): string {
 
   allUnassigned.push(...bypassedIds);
 
+  // ── Consolidation pass: enforce the final playlist-count cap ──
+  // Per-batch runs merge only on exact name matches, so large libraries can
+  // still exceed the user's target. When they do, one cheap LLM call groups
+  // the category names down to the cap (deterministic fallback on failure).
+  let finalCategories: PlaylistCategory[] = Array.from(categoryMap.values());
+  const customTitleCount = options.customParams?.customCategoryTitles?.length ?? 0;
+  const targetCategoryCap =
+    options.customParams?.targetCategoryCount ??
+    (customTitleCount > 0 ? customTitleCount : DEFAULT_MAX_CATEGORIES);
+
+  if (finalCategories.length > targetCategoryCap) {
+    console.log(
+      `[AI Categorize] ${finalCategories.length} categories exceed the cap of ${targetCategoryCap}; running consolidation pass...`
+    );
+    options.onProgress?.({
+      stage: "consolidating",
+      batchesCompleted: chunks.length,
+      totalBatches: chunks.length,
+    });
+
+    const consolidation = await runConsolidationPass(
+      openai,
+      modelCascade[currentModelIndex] ?? options.model,
+      finalCategories,
+      targetCategoryCap,
+      options.strategy
+    );
+    finalCategories = consolidation.categories;
+    if (consolidation.usage !== null) {
+      totalPromptTokens += consolidation.usage.promptTokens;
+      totalCompletionTokens += consolidation.usage.completionTokens;
+      totalTokens += consolidation.usage.totalTokens;
+    }
+  }
+
+  options.onProgress?.({
+    stage: "finalizing",
+    batchesCompleted: chunks.length,
+    totalBatches: chunks.length,
+  });
+
   // Ensure 100% library accounting across all chunks combined
   const assignedSet = new Set<SpotifyTrackId>();
-  for (const cat of categoryMap.values()) {
+  for (const cat of finalCategories) {
     for (const tid of cat.trackIds) {
       assignedSet.add(tid);
     }
@@ -413,7 +501,7 @@ function synthesizeMultiChunkSummary(summaries: readonly string[]): string {
   const finalRecommendation: ClusterRecommendation = {
     id: `rec_${Math.random().toString(36).substring(2, 11)}`,
     strategy: options.strategy,
-    categories: Array.from(categoryMap.values()),
+    categories: finalCategories,
     unassignedTrackIds: Array.from(finalUnassigned),
     summary: synthesizeMultiChunkSummary(summaries),
     model: Array.from(new Set(chunkResults.map((c) => c.model))).join(" -> ") || options.model,
@@ -426,6 +514,84 @@ function synthesizeMultiChunkSummary(summaries: readonly string[]): string {
   };
 
   return { ok: true, value: finalRecommendation };
+}
+
+/**
+ * Runs the LLM consolidation pass that merges an over-fragmented category set
+ * down to `targetCount`. Only category names/descriptions/counts are sent —
+ * never track refs — so this call stays small even for 5,000-track libraries.
+ *
+ * Never throws and never fails the run: after two bad attempts it falls back
+ * to the deterministic name-similarity merge.
+ */
+async function runConsolidationPass(
+  openai: OpenAI,
+  model: string,
+  categories: readonly PlaylistCategory[],
+  targetCount: number,
+  strategy: ClusteringStrategy
+): Promise<{ categories: PlaylistCategory[]; usage: LlmTokenUsage | null }> {
+  const categoriesByKey = new Map<string, PlaylistCategory>();
+  const inputs: ConsolidationInputCategory[] = categories.map((cat, index) => {
+    const key = `k${index + 1}`;
+    categoriesByKey.set(key, cat);
+    return {
+      key,
+      name: cat.name,
+      description: cat.description.slice(0, 160),
+      trackCount: cat.trackIds.length,
+    };
+  });
+
+  const systemPrompt = buildConsolidationSystemPrompt(targetCount);
+  const userPrompt = buildConsolidationUserPrompt(inputs, targetCount, strategy);
+  const validKeys: ReadonlySet<string> = new Set(categoriesByKey.keys());
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const completion = await openai.chat.completions.create({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+        response_format: { type: "json_object" },
+        temperature: 0.1,
+        max_tokens: 8192,
+      });
+
+      const rawContent = completion.choices[0]?.message?.content ?? "";
+      const usage: LlmTokenUsage | null = completion.usage
+        ? {
+            promptTokens: completion.usage.prompt_tokens ?? 0,
+            completionTokens: completion.usage.completion_tokens ?? 0,
+            totalTokens: completion.usage.total_tokens ?? 0,
+          }
+        : null;
+
+      const plan = parseConsolidationPlan(stripMarkdownFences(rawContent), validKeys);
+      if (plan !== null) {
+        return {
+          categories: applyConsolidationPlan(plan, categoriesByKey, targetCount),
+          usage,
+        };
+      }
+      console.warn(
+        `[AI Categorize] Consolidation attempt ${attempt + 1} returned an unusable plan; retrying...`
+      );
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[AI Categorize] Consolidation attempt ${attempt + 1} failed: ${message}. Retrying...`
+      );
+      await sleep(1500);
+    }
+  }
+
+  console.warn(
+    "[AI Categorize] Consolidation LLM pass failed; applying deterministic name-similarity merge."
+  );
+  return { categories: deterministicConsolidate(categories, targetCount), usage: null };
 }
 
 /**
