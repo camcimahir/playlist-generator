@@ -21,6 +21,7 @@
     "test:step3": "tsx src/bin/test-normalize.ts && next dev -H 127.0.0.1"
   },
   "dependencies": {
+    "@hello-pangea/dnd": "^18.0.1",
     "next": "16.2.10",
     "openai": "^6.45.0",
     "react": "19.2.4",

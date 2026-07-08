@@ -49,7 +49,7 @@ const GUARDRAIL_3_SCHEMA_SNIPPET = `{
     }
   ],
   "unassignedTrackRefs": [],
-  "summary": "Global summary of library clustering"
+  "summary": "Concise 2-3 sentence executive summary of curation logic and key themes"
 }`;
 
 const mockCompressedTracks: readonly CompressedTrack[] = [

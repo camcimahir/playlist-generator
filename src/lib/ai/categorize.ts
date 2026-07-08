@@ -320,6 +320,42 @@ export async function categorizeTracks(
     }
   }
 
+/**
+ * Synthesizes summaries from multiple chunks into a concise, organized executive summary.
+ * Deduplicates redundant sentences and limits output to the top 3 unique takeaways.
+ */
+function synthesizeMultiChunkSummary(summaries: readonly string[]): string {
+  if (summaries.length === 0) {
+    return "Library categorized into cohesive playlists.";
+  }
+  if (summaries.length === 1) {
+    return summaries[0] ?? "Library categorized into cohesive playlists.";
+  }
+
+  const uniqueSentences = new Set<string>();
+  const cleaned: string[] = [];
+
+  for (const sum of summaries) {
+    const sentences = sum.split(/(?<=[.!?])\s+/);
+    for (const s of sentences) {
+      const trimmed = s.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      const lower = trimmed.toLowerCase();
+      if (!uniqueSentences.has(lower)) {
+        uniqueSentences.add(lower);
+        cleaned.push(trimmed);
+      }
+    }
+  }
+
+  return (
+    cleaned.slice(0, 3).join(" ") ||
+    "Library categorized into cohesive playlists."
+  );
+}
+
   // Reassemble per-chunk recommendations into a unified ClusterRecommendation
   const categoryMap = new Map<string, PlaylistCategory>();
   const allUnassigned: SpotifyTrackId[] = [];
@@ -379,7 +415,7 @@ export async function categorizeTracks(
     strategy: options.strategy,
     categories: Array.from(categoryMap.values()),
     unassignedTrackIds: Array.from(finalUnassigned),
-    summary: summaries.join(" ") || "Library categorized into cohesive playlists.",
+    summary: synthesizeMultiChunkSummary(summaries),
     model: Array.from(new Set(chunkResults.map((c) => c.model))).join(" -> ") || options.model,
     usage: {
       promptTokens: totalPromptTokens,

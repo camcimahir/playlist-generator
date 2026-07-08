@@ -322,7 +322,7 @@ export default function TestHarnessPage(): ReactElement {
                 Step 15 Visual Test Harness
               </span>
               <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                AI Accordion & Review Panel Stress Test
+                AI Accordion, Review & Drag-and-Drop Stress Test
               </h1>
             </div>
             <div className="text-right font-mono text-xs text-zinc-400">
@@ -331,7 +331,7 @@ export default function TestHarnessPage(): ReactElement {
             </div>
           </div>
           <p className="text-sm text-zinc-400 leading-relaxed max-w-4xl">
-            This route injects 500 synthesized SpotifyTrack objects into the <code className="text-zinc-300">RecommendationPanel</code> to physically verify DOM scroll containment, rendering performance, and defensive null-guard survival under massive track counts. Category 3 contains 3 intentional missing track IDs to demonstrate fallback rendering.
+            This route injects 500 synthesized SpotifyTrack objects into the <code className="text-zinc-300">RecommendationPanel</code> to physically verify DOM scroll containment, rendering performance, interactive drag-and-drop curation across categories, and defensive null-guard survival under massive track counts. Category 3 contains 3 intentional missing track IDs to demonstrate fallback rendering.
           </p>
 
           {/* Top Control Panel */}
@@ -376,6 +376,47 @@ export default function TestHarnessPage(): ReactElement {
           recommendation={recommendation}
           trackMap={mockData.trackMap}
           expandSignal={expandSignal}
+          onMoveTrack={(payload) => {
+            setRecommendation((prev) => {
+              let categories = prev.categories;
+              let unassignedTrackIds = prev.unassignedTrackIds;
+
+              if (payload.fromCategoryId === null) {
+                unassignedTrackIds = unassignedTrackIds.filter((id) => id !== payload.trackId);
+              } else {
+                categories = categories.map((category) =>
+                  category.id === payload.fromCategoryId
+                    ? { ...category, trackIds: category.trackIds.filter((id) => id !== payload.trackId) }
+                    : category,
+                );
+              }
+
+              if (payload.toCategoryId === null) {
+                unassignedTrackIds = unassignedTrackIds.includes(payload.trackId)
+                  ? unassignedTrackIds
+                  : [...unassignedTrackIds, payload.trackId];
+              } else {
+                categories = categories.map((category) => {
+                  if (category.id !== payload.toCategoryId) {
+                    return category;
+                  }
+                  const withoutDuplicate = category.trackIds.filter((id) => id !== payload.trackId);
+                  const insertAt =
+                    payload.toIndex === undefined
+                      ? withoutDuplicate.length
+                      : Math.max(0, Math.min(payload.toIndex, withoutDuplicate.length));
+                  const trackIds = [
+                    ...withoutDuplicate.slice(0, insertAt),
+                    payload.trackId,
+                    ...withoutDuplicate.slice(insertAt),
+                  ];
+                  return { ...category, trackIds };
+                });
+              }
+
+              return { ...prev, categories, unassignedTrackIds };
+            });
+          }}
         />
       </main>
       <Footer />

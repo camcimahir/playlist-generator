@@ -2,6 +2,7 @@
 
 import { useState, type ReactElement } from "react";
 import type { PlaylistCategory, SpotifyTrack, SpotifyTrackId } from "@/types";
+import { Droppable, Draggable } from "@hello-pangea/dnd";
 
 export interface CategoryCardProps {
   readonly category: PlaylistCategory;
@@ -80,8 +81,8 @@ export function CategoryCard({
 
   // Determine styling theme based on whether this is the unassigned review pool
   const containerClasses = isUnassigned
-    ? "border-amber-500/40 bg-gradient-to-b from-amber-950/30 via-zinc-900/90 to-zinc-950/90 shadow-lg shadow-amber-950/10 hover:border-amber-500/60 hover:shadow-amber-950/20"
-    : "border-zinc-800/80 bg-gradient-to-b from-zinc-900/90 to-zinc-950/90 shadow-xl backdrop-blur-xl hover:border-zinc-700/80 hover:shadow-2xl hover:shadow-emerald-950/20";
+    ? "border-amber-500/40 bg-gradient-to-b from-amber-950/40 via-zinc-900/95 to-zinc-950/95 shadow-lg shadow-amber-950/10 hover:border-amber-500/60 hover:shadow-amber-950/20"
+    : "border-zinc-800/80 bg-gradient-to-b from-zinc-900/95 to-zinc-950/95 shadow-xl hover:border-zinc-700/80 hover:shadow-2xl hover:shadow-emerald-950/20";
 
   const titleHoverClass = isUnassigned
     ? "group-hover:text-amber-300"
@@ -89,18 +90,20 @@ export function CategoryCard({
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-2xl border p-1 transition-all duration-300 ${containerClasses} ${className}`}
+      className={`group relative rounded-2xl border p-1 transition-all duration-300 ${containerClasses} ${className}`}
       data-category-id={category.id}
       data-unassigned={isUnassigned}
       data-drop-target="true"
     >
-      {/* Ambient background glow for regular categories with an assigned color */}
+      {/* Ambient background glow container */}
       {category.color !== null && !isUnassigned && (
-        <div
-          className="pointer-events-none absolute -left-16 -top-16 h-36 w-36 rounded-full opacity-15 blur-3xl transition-opacity group-hover:opacity-25"
-          style={{ backgroundColor: category.color }}
-          aria-hidden="true"
-        />
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+          <div
+            className="absolute -left-16 -top-16 h-36 w-36 rounded-full opacity-15 blur-3xl transition-opacity group-hover:opacity-25"
+            style={{ backgroundColor: category.color }}
+            aria-hidden="true"
+          />
+        </div>
       )}
 
       {/* Accordion Header (Clickable Toggle) */}
@@ -206,11 +209,11 @@ export function CategoryCard({
       {/* Expandable Track List Section */}
       {isExpanded ? (
         <div className="border-t border-zinc-800/60 bg-black/40 px-4 pb-4 pt-3 transition-all duration-300">
-          {/* Drop Target Preparedness Hint (Step 16) */}
+          {/* Drop Target Preparedness Hint */}
           <div className="mb-3 flex items-center justify-between rounded-xl border border-dashed border-zinc-800/80 bg-zinc-900/40 px-3 py-2 text-xs text-zinc-400 transition-colors hover:border-zinc-700">
             <span className="flex items-center gap-2">
               <svg
-                className="h-3.5 w-3.5 text-zinc-500"
+                className="h-3.5 w-3.5 text-[#1DB954]"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -223,7 +226,9 @@ export function CategoryCard({
                   d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
                 />
               </svg>
-              <span>Ready for drag-and-drop curation (Step 16)</span>
+              <span className="text-zinc-300 font-medium">
+                Drag and drop tracks to reorder or move between categories
+              </span>
             </span>
             <span className="font-mono text-[10px] text-zinc-500">
               Target ID: {category.id}
@@ -231,150 +236,215 @@ export function CategoryCard({
           </div>
 
           {/* Scrollable Track List */}
-          <div
-            className="max-h-[420px] overflow-y-auto overscroll-contain pr-1 divide-y divide-zinc-800/40 custom-scrollbar scrollbar-thin scrollbar-track-transparent scrollbar-thumb-zinc-800 hover:scrollbar-thumb-zinc-700"
-            style={{ contain: "content" }}
-          >
-            {itemsToRender.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center text-sm text-zinc-500">
-                <p className="font-medium text-zinc-400">No tracks in this category yet</p>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Drag songs here from other categories or the review pool.
-                </p>
-              </div>
-            ) : (
-              itemsToRender.map(({ trackId, track }, index) => {
-                // Defensive null-guarding: render safe fallback row if track is missing from catalog
-                if (track === undefined) {
-                  return (
-                    <div
-                      key={`${trackId}-${index}`}
-                      data-track-id={trackId}
-                      data-category-id={category.id}
-                      data-missing-track="true"
-                      className="flex items-center justify-between gap-4 rounded-xl px-3 py-2.5 transition-all duration-200 bg-amber-950/20 border border-amber-900/40 text-amber-300"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <span className="w-5 text-right font-mono text-xs text-amber-500/70 shrink-0">
-                          {index + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500/20 text-[10px] font-bold text-amber-400 shrink-0">
-                              !
-                            </span>
-                            <p className="truncate font-medium text-amber-300">
-                              Track Unavailable in Catalog
-                            </p>
-                          </div>
-                          <p className="truncate font-mono text-xs text-amber-500/70">
-                            ID: {trackId}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-4 shrink-0 text-right">
-                        <span className="font-mono text-xs text-amber-500/70">—</span>
-                        <span className="w-10 font-mono text-xs text-amber-500/70">0:00</span>
-                      </div>
-                    </div>
-                  );
-                }
-
-                const primaryArtist =
-                  track.artists[0]?.name ?? "Unknown Artist";
-                const allArtists =
-                  track.artists.map((a) => a.name).join(", ") || "Unknown Artist";
-                const releaseYear = track.album.releaseDate
-                  ? track.album.releaseDate.slice(0, 4)
-                  : "—";
-
-                return (
-                  <div
-                    key={`${track.id}-${index}`}
-                    data-track-id={track.id}
-                    data-category-id={category.id}
-                    data-drag-handle="true"
-                    onClick={() => {
-                      if (onTrackSelect !== undefined) {
-                        onTrackSelect(track);
-                      }
-                    }}
-                    className="group/row flex items-center justify-between gap-4 rounded-xl px-3 py-2.5 transition-all duration-200 hover:bg-zinc-800/60 hover:shadow-sm cursor-grab active:cursor-grabbing"
-                  >
-                    {/* Left: Drag Handle, Index, Title & Artist */}
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      {/* Drag Handle Icon (Prepared for Step 16) */}
-                      <div
-                        className="cursor-grab active:cursor-grabbing text-zinc-600 transition-colors hover:text-zinc-300 p-1 -ml-1 shrink-0"
-                        title="Drag track (Step 16)"
-                      >
-                        <svg
-                          className="h-4 w-4"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01"
-                          />
-                        </svg>
-                      </div>
-
-                      {/* Row Index */}
-                      <span className="w-5 text-right font-mono text-xs text-zinc-500 shrink-0">
-                        {index + 1}
-                      </span>
-
-                      {/* Track Title and Artist */}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p
-                            className="truncate font-medium text-zinc-200 transition-colors group-hover/row:text-white"
-                            title={track.name}
-                          >
-                            {track.name}
-                          </p>
-                          {track.explicit ? (
-                            <span
-                              className="shrink-0 rounded border border-zinc-700 bg-zinc-800 px-1 py-0.2 text-[9px] font-bold text-zinc-400"
-                              title="Explicit"
-                            >
-                              E
-                            </span>
-                          ) : null}
-                        </div>
-                        <p
-                          className="truncate text-xs text-zinc-400 transition-colors group-hover/row:text-zinc-300"
-                          title={allArtists}
-                        >
-                          {primaryArtist}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Right: Release Year & Duration */}
-                    <div className="flex items-center gap-4 shrink-0 text-right">
-                      <span
-                        className="font-mono text-xs text-zinc-400"
-                        title={`Released: ${track.album.releaseDate}`}
-                      >
-                        {releaseYear}
-                      </span>
-                      <span className="w-10 font-mono text-xs text-zinc-500">
-                        {formatDuration(track.durationMs)}
-                      </span>
-                    </div>
+          <Droppable droppableId={category.id} type="TRACK">
+            {(provided, snapshot) => (
+              <div
+                ref={provided.innerRef}
+                {...provided.droppableProps}
+                className={`max-h-[420px] overflow-y-auto overscroll-contain pr-1 divide-y divide-zinc-800/40 custom-scrollbar scrollbar-thin scrollbar-track-transparent scrollbar-thumb-zinc-800 hover:scrollbar-thumb-zinc-700 rounded-xl transition-colors duration-200 ${
+                  snapshot.isDraggingOver
+                    ? "bg-[#1DB954]/5 ring-1 ring-[#1DB954]/30 p-1"
+                    : ""
+                }`}
+              >
+                {itemsToRender.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 text-center text-sm text-zinc-500">
+                    <p className="font-medium text-zinc-400">No tracks in this category yet</p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Drag songs here from other categories or the review pool.
+                    </p>
                   </div>
-                );
-              })
+                ) : (
+                  itemsToRender.map(({ trackId, track }, index) => {
+                    // Defensive null-guarding: render safe fallback row if track is missing from catalog
+                    if (track === undefined) {
+                      return (
+                        <Draggable key={trackId} draggableId={trackId} index={index}>
+                          {(dragProvided, dragSnapshot) => (
+                            <div
+                              ref={dragProvided.innerRef}
+                              {...dragProvided.draggableProps}
+                              {...dragProvided.dragHandleProps}
+                              data-track-id={trackId}
+                              data-category-id={category.id}
+                              data-missing-track="true"
+                              className={`flex items-center justify-between gap-4 rounded-xl px-3 py-2.5 transition-all duration-200 bg-amber-950/20 border border-amber-900/40 text-amber-300 ${
+                                dragSnapshot.isDragging
+                                  ? "shadow-2xl ring-2 ring-amber-400 scale-[1.02] z-50 opacity-95"
+                                  : ""
+                              }`}
+                              style={dragProvided.draggableProps.style}
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-3">
+                                <span className="w-5 text-right font-mono text-xs text-amber-500/70 shrink-0">
+                                  {index + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500/20 text-[10px] font-bold text-amber-400 shrink-0">
+                                      !
+                                    </span>
+                                    <p className="truncate font-medium text-amber-300">
+                                      Track Unavailable in Catalog
+                                    </p>
+                                  </div>
+                                  <p className="truncate font-mono text-xs text-amber-500/70">
+                                    ID: {trackId}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-4 shrink-0 text-right">
+                                <span className="font-mono text-xs text-amber-500/70">—</span>
+                                <span className="w-10 font-mono text-xs text-amber-500/70">0:00</span>
+                              </div>
+                            </div>
+                          )}
+                        </Draggable>
+                      );
+                    }
+
+                    const primaryArtist =
+                      track.artists[0]?.name ?? "Unknown Artist";
+                    const allArtists =
+                      track.artists.map((a) => a.name).join(", ") || "Unknown Artist";
+                    const releaseYear = track.album.releaseDate
+                      ? track.album.releaseDate.slice(0, 4)
+                      : "—";
+
+                    return (
+                      <Draggable key={track.id} draggableId={track.id} index={index}>
+                        {(dragProvided, dragSnapshot) => (
+                          <div
+                            ref={dragProvided.innerRef}
+                            {...dragProvided.draggableProps}
+                            {...dragProvided.dragHandleProps}
+                            data-track-id={track.id}
+                            data-category-id={category.id}
+                            data-drag-handle="true"
+                            onClick={() => {
+                              if (onTrackSelect !== undefined) {
+                                onTrackSelect(track);
+                              }
+                            }}
+                            className={`group/row flex items-center justify-between gap-4 rounded-xl px-3 py-2.5 transition-all duration-200 cursor-grab active:cursor-grabbing ${
+                              dragSnapshot.isDragging
+                                ? "bg-zinc-800 shadow-2xl ring-2 ring-[#1DB954] scale-[1.02] z-50 opacity-95 text-white"
+                                : "hover:bg-zinc-800/60 hover:shadow-sm"
+                            }`}
+                            style={dragProvided.draggableProps.style}
+                          >
+                            {/* Left: Drag Handle, Index, Title & Artist */}
+                            <div className="flex min-w-0 flex-1 items-center gap-3">
+                              {/* Drag Handle Icon */}
+                              <div
+                                className="cursor-grab active:cursor-grabbing text-zinc-600 transition-colors hover:text-zinc-300 p-1 -ml-1 shrink-0"
+                                title="Drag track"
+                              >
+                                <svg
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  viewBox="0 0 24 24"
+                                  stroke="currentColor"
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01"
+                                  />
+                                </svg>
+                              </div>
+
+                              {/* Row Index */}
+                              <span className="w-5 text-right font-mono text-xs text-zinc-500 shrink-0">
+                                {index + 1}
+                              </span>
+
+                              {/* Track Title and Artist */}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <p
+                                    className="truncate font-medium text-zinc-200 transition-colors group-hover/row:text-white"
+                                    title={track.name}
+                                  >
+                                    {track.name}
+                                  </p>
+                                  {track.explicit ? (
+                                    <span
+                                      className="shrink-0 rounded border border-zinc-700 bg-zinc-800 px-1 py-0.2 text-[9px] font-bold text-zinc-400"
+                                      title="Explicit"
+                                    >
+                                      E
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <p
+                                  className="truncate text-xs text-zinc-400 transition-colors group-hover/row:text-zinc-300"
+                                  title={allArtists}
+                                >
+                                  {primaryArtist}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Right: Release Year & Duration */}
+                            <div className="flex items-center gap-4 shrink-0 text-right">
+                              <span
+                                className="font-mono text-xs text-zinc-400"
+                                title={`Released: ${track.album.releaseDate}`}
+                              >
+                                {releaseYear}
+                              </span>
+                              <span className="w-10 font-mono text-xs text-zinc-500">
+                                {formatDuration(track.durationMs)}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </Draggable>
+                    );
+                  })
+                )}
+                {provided.placeholder}
+              </div>
             )}
-          </div>
+          </Droppable>
         </div>
-      ) : null}
+      ) : (
+        <Droppable droppableId={category.id} type="TRACK">
+          {(provided, snapshot) => (
+            <div
+              ref={provided.innerRef}
+              {...provided.droppableProps}
+              className={`transition-all duration-300 rounded-b-2xl border-t border-zinc-800/40 px-4 ${
+                snapshot.isDraggingOver
+                  ? "py-3 bg-[#1DB954]/15 border-[#1DB954]/50 text-[#1DB954] shadow-inner"
+                  : "py-2 bg-zinc-900/30 text-zinc-500 hover:bg-zinc-900/50 hover:text-zinc-400"
+              }`}
+            >
+              <div className="flex items-center justify-center gap-2 text-xs font-medium">
+                <svg
+                  className={`h-4 w-4 ${snapshot.isDraggingOver ? "animate-bounce" : ""}`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                </svg>
+                <span>
+                  {snapshot.isDraggingOver
+                    ? `Drop song here to add to ${category.name}`
+                    : `Drop zone for ${category.name} (collapsed)`}
+                </span>
+              </div>
+              {provided.placeholder}
+            </div>
+          )}
+        </Droppable>
+      )}
     </div>
   );
 }

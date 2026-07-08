@@ -129,6 +129,7 @@ ${refAccountingRule}
 2. The response must start immediately with the opening brace '{' and end immediately with the closing brace '}'.
 3. NEVER USE ELLIPSIS (...) OR SHORTHAND IN JSON! In 'trackRefs' and 'unassignedTrackRefs', you MUST write out EVERY SINGLE integer ID explicitly (e.g. [1, 2, 3, 4, 5, 6, 7]). Do NOT abbreviate lists like [1, 2, ...].
 4. Keep category descriptions strictly to brief, generic musicological summaries (1-2 sentences max). Do NOT quote song lyrics or copyrighted artist biographies to avoid recitation filter termination.
+5. Keep the 'summary' strictly to 2-3 concise, well-organized sentences explaining the curation logic and primary themes. Do not write long, rambling paragraphs.
 
 Expected JSON Schema Structure:
 {
@@ -142,7 +143,7 @@ Expected JSON Schema Structure:
     }
   ],
   "unassignedTrackRefs": [],
-  "summary": "Global summary of library clustering"
+  "summary": "Concise 2-3 sentence executive summary of curation logic and key themes"
 }`;
 }
 
@@ -213,6 +214,7 @@ CRITICAL OUTPUT FORMAT REQUIREMENTS
 2. The response must start immediately with the opening brace '{' and end immediately with the closing brace '}'.
 3. NEVER USE ELLIPSIS (...) OR SHORTHAND IN JSON! In 'trackRefs' and 'unassignedTrackRefs', you MUST write out EVERY SINGLE integer ID explicitly (e.g. [1, 2, 3, 4, 5, 6, 7]). Do NOT abbreviate lists like [1, 2, ...].
 4. Keep category descriptions strictly to brief, generic musicological summaries (1-2 sentences max). Do NOT quote song lyrics or copyrighted artist biographies to avoid recitation filter termination.
+5. Keep the 'summary' strictly to 2-3 concise, well-organized sentences explaining the curation logic and primary themes. Do not write long, rambling paragraphs.
 
 Expected JSON Schema Structure:
 {
@@ -226,7 +228,7 @@ Expected JSON Schema Structure:
     }
   ],
   "unassignedTrackRefs": [],
-  "summary": "Global summary of library clustering"
+  "summary": "Concise 2-3 sentence executive summary of curation logic and key themes"
 }`;
 }
 
