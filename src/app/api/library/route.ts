@@ -22,7 +22,11 @@ import {
   signCookieValue,
   verifyCookieValue,
 } from "@/lib/spotify/auth";
-import { fetchUserLibrary, hydrateAudioFeatures } from "@/lib/spotify/library";
+import {
+  fetchAvailableSources,
+  fetchLibrarySources,
+  hydrateAudioFeatures,
+} from "@/lib/spotify/library";
 import type { AppError, Result, SpotifyAuthTokens, SpotifyScope, SpotifyTrack } from "@/types";
 
 export const runtime = "nodejs";
@@ -35,6 +39,7 @@ const KNOWN_SPOTIFY_SCOPES: ReadonlySet<SpotifyScope> = new Set<SpotifyScope>([
   "user-read-private",
   "user-read-email",
   "playlist-read-private",
+  "playlist-read-collaborative",
   "playlist-modify-private",
   "playlist-modify-public",
 ]);
@@ -215,9 +220,34 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const { tokens, didRefresh } = authResult.value;
   const searchParams = request.nextUrl.searchParams;
+
+  const isModeSources =
+    searchParams.get("mode") === "sources" ||
+    searchParams.get("sources") === "true" ||
+    searchParams.get("mode") === "playlists";
+
+  if (isModeSources) {
+    const sourcesResult = await fetchAvailableSources(tokens.accessToken);
+    if (!sourcesResult.ok) {
+      const status = sourcesResult.error.httpStatus ?? 502;
+      return appErrorResponse(sourcesResult.error, status);
+    }
+    const response = NextResponse.json({ ok: true, value: sourcesResult.value }, { status: 200 });
+    if (didRefresh) {
+      await attachRefreshedCookie(response, tokens, config, request.nextUrl);
+    }
+    return response;
+  }
+
   const shouldHydrate = searchParams.get("hydrate") === "true" || searchParams.get("features") === "true";
 
-  const libraryResult = await fetchUserLibrary(tokens.accessToken);
+  const rawSourceIds = searchParams.get("sourceIds") ?? searchParams.get("selectedSourceIds");
+  const selectedSourceIds: readonly string[] =
+    rawSourceIds !== null && rawSourceIds.trim().length > 0
+      ? rawSourceIds.split(",").map((id) => id.trim()).filter((id) => id.length > 0)
+      : ["liked-songs"];
+
+  const libraryResult = await fetchLibrarySources(tokens.accessToken, selectedSourceIds);
   if (!libraryResult.ok) {
     const status = libraryResult.error.httpStatus ?? 502;
     console.error(
@@ -233,7 +263,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // Server-side sync summary for developer diagnostics
   console.log(
-    `[api/library] Sync complete: ${scrapedTracks.length} / ${spotifyReportedTotal} tracks normalized ` +
+    `[api/library] Sync complete (${selectedSourceIds.join(",")}): ${scrapedTracks.length} / ${spotifyReportedTotal} tracks normalized ` +
     `(${skippedCount} skipped, ${pagesFetched} pages fetched, hydrate=${shouldHydrate})`,
   );
 
@@ -281,8 +311,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 /**
  * `POST /api/library`
  *
- * Hydrates audio features for an incoming list of tracks `{ tracks: SpotifyTrack[] }`.
- * If no tracks are provided, falls back to scraping + hydrating the full library.
+ * Hydrates audio features for an incoming list of tracks `{ tracks: SpotifyTrack[] }`
+ * OR executes Mode 1 (fetch sources) / Mode 2 (sync selected sources) if specified in body.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const config = readRouteConfig();
@@ -314,18 +344,94 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     body = null;
   }
 
+  if (
+    isRecord(body) &&
+    (body.mode === "sources" || body.sources === true || body.mode === "playlists")
+  ) {
+    const sourcesResult = await fetchAvailableSources(tokens.accessToken);
+    if (!sourcesResult.ok) {
+      const status = sourcesResult.error.httpStatus ?? 502;
+      return appErrorResponse(sourcesResult.error, status);
+    }
+    const response = NextResponse.json({ ok: true, value: sourcesResult.value }, { status: 200 });
+    if (didRefresh) {
+      await attachRefreshedCookie(response, tokens, config, request.nextUrl);
+    }
+    return response;
+  }
+
+  let selectedSourceIds: readonly string[] | null = null;
+  if (isRecord(body)) {
+    if (Array.isArray(body.selectedSourceIds)) {
+      selectedSourceIds = body.selectedSourceIds.filter(
+        (id): id is string => typeof id === "string" && id.trim().length > 0,
+      );
+    } else if (Array.isArray(body.sourceIds)) {
+      selectedSourceIds = body.sourceIds.filter(
+        (id): id is string => typeof id === "string" && id.trim().length > 0,
+      );
+    }
+  }
+
   let tracksToHydrate: readonly SpotifyTrack[] | null = null;
   if (isRecord(body) && Array.isArray(body.tracks)) {
     tracksToHydrate = body.tracks as readonly SpotifyTrack[];
   }
 
-  if (tracksToHydrate === null) {
-    const libraryResult = await fetchUserLibrary(tokens.accessToken);
+  const shouldHydrate =
+    (isRecord(body) && (body.hydrate === true || body.features === true)) ||
+    request.nextUrl.searchParams.get("hydrate") === "true" ||
+    request.nextUrl.searchParams.get("features") === "true";
+
+  if (tracksToHydrate === null || selectedSourceIds !== null) {
+    const sourceIdsToSync = selectedSourceIds !== null && selectedSourceIds.length > 0 ? selectedSourceIds : ["liked-songs"];
+    const libraryResult = await fetchLibrarySources(tokens.accessToken, sourceIdsToSync);
     if (!libraryResult.ok) {
       const status = libraryResult.error.httpStatus ?? 502;
       return appErrorResponse(libraryResult.error, status);
     }
-    tracksToHydrate = libraryResult.value.tracks;
+
+    const { tracks: scrapedTracks, spotifyReportedTotal, pagesFetched } = libraryResult.value;
+    const skippedCount = Math.max(0, spotifyReportedTotal - scrapedTracks.length);
+
+    let finalTracks: readonly SpotifyTrack[] = scrapedTracks;
+    let didHydrate = false;
+    if (shouldHydrate) {
+      const hydratedResult = await hydrateAudioFeatures(finalTracks, tokens.accessToken);
+      if (!hydratedResult.ok) {
+        if (hydratedResult.error.httpStatus === 403) {
+          console.warn(
+            "[api/library] Audio-feature hydration unavailable in POST sync; continuing:",
+            hydratedResult.error.message,
+          );
+        } else {
+          const status = hydratedResult.error.httpStatus ?? 502;
+          return appErrorResponse(hydratedResult.error, status);
+        }
+      } else {
+        finalTracks = hydratedResult.value;
+        didHydrate = true;
+      }
+    }
+
+    const response = NextResponse.json(
+      {
+        ok: true,
+        value: finalTracks,
+        syncMeta: {
+          spotifyReportedTotal,
+          normalizedCount: scrapedTracks.length,
+          skippedCount,
+          pagesFetched,
+          hydrated: didHydrate,
+        },
+      },
+      { status: 200 },
+    );
+    if (didRefresh) {
+      await attachRefreshedCookie(response, tokens, config, request.nextUrl);
+    }
+    return response;
   }
 
   const hydratedResult = await hydrateAudioFeatures(tracksToHydrate, tokens.accessToken);

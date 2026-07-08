@@ -261,6 +261,7 @@ export async function spotifyFetch<T>(
 
   while (true) {
     let response: Response;
+    console.log(`[spotifyFetch] attempt=${attempt} url=${targetUrl} hasRefreshedToken=${hasRefreshedToken}`);
     try {
       response = await fetch(targetUrl, {
         ...options,
@@ -268,6 +269,7 @@ export async function spotifyFetch<T>(
         signal: options.signal,
       });
     } catch (cause: unknown) {
+      console.error(`[spotifyFetch] Network error for ${targetUrl}:`, cause);
       return {
         ok: false,
         error: createAppError("Network failure during Spotify API request.", "spotify/request-failed", {
@@ -276,6 +278,7 @@ export async function spotifyFetch<T>(
         }),
       };
     }
+    console.log(`[spotifyFetch] Response status=${response.status} for ${targetUrl}`);
 
     if (response.status === 429) {
       const retryAfterSeconds = parseRetryAfterSeconds(response);
@@ -307,6 +310,30 @@ export async function spotifyFetch<T>(
           ? retryAfterSeconds * 1000
           : calculateBackoffMs(attempt, policy);
 
+      console.log(`[spotifyFetch] 429 rate limit hit. retryAfterSeconds=${retryAfterSeconds}, waitMs=${waitMs}, maxBackoffMs=${policy.maxBackoffMs}`);
+
+      if (waitMs > policy.maxBackoffMs) {
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        const message = retryAfterSeconds !== null
+          ? `Spotify rate limit exceeded. Please try again after ${retryAfterSeconds} seconds.`
+          : "Spotify rate limit exceeded and required wait time exceeds maximum allowed backoff.";
+        console.error(`[spotifyFetch] Bailing out of 429: ${message}`);
+        return {
+          ok: false,
+          error: createAppError(message, "spotify/rate-limited", {
+            cause: payload,
+            httpStatus: 429,
+            retryAfterSeconds,
+            retryable: true,
+          }),
+        };
+      }
+
       try {
         await sleep(waitMs, options.signal);
       } catch (cause: unknown) {
@@ -325,6 +352,7 @@ export async function spotifyFetch<T>(
     }
 
     if (response.status === 401) {
+      console.log(`[spotifyFetch] Got 401 for ${targetUrl}. hasRefreshedToken=${hasRefreshedToken}`);
       if (hasRefreshedToken) {
         let payload: unknown;
         try {
@@ -336,6 +364,7 @@ export async function spotifyFetch<T>(
           payload,
           "Spotify request unauthorized after token renewal attempt.",
         );
+        console.error(`[spotifyFetch] 401 after refresh, giving up: ${message}`);
         return {
           ok: false,
           error: createAppError(message, "auth/unauthorized", {
@@ -349,6 +378,7 @@ export async function spotifyFetch<T>(
       hasRefreshedToken = true;
 
       if (options.onTokenRefresh !== undefined) {
+        console.log("[spotifyFetch] Using custom onTokenRefresh callback...");
         try {
           const newToken = await options.onTokenRefresh();
           if (typeof newToken === "string" && newToken.length > 0) {
@@ -365,7 +395,9 @@ export async function spotifyFetch<T>(
           };
         }
       } else {
+        console.log("[spotifyFetch] Calling triggerTokenRenewal (server-side self-request)...");
         const renewalResult = await triggerTokenRenewal(options.refreshUrl, options.headers);
+        console.log("[spotifyFetch] triggerTokenRenewal result ok:", renewalResult.ok);
         if (!renewalResult.ok) {
           if (renewalResult.error.code === "auth/unauthorized") {
             return {
@@ -423,6 +455,9 @@ export async function spotifyFetch<T>(
       payload,
       `Spotify API request failed with HTTP ${response.status}`,
     );
+    if (response.status === 403 || response.status === 401 || response.status >= 400) {
+      console.error(`[spotifyFetch] API Error ${response.status} (${message}) for ${targetUrl}:`, JSON.stringify(payload));
+    }
     return {
       ok: false,
       error: createAppError(message, "spotify/request-failed", {

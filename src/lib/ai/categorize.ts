@@ -14,6 +14,7 @@ import type {
   AppErrorCode,
   ClusteringStrategy,
   ClusterRecommendation,
+  CustomCategorizationParams,
   IsoDateTimeString,
   LlmTokenUsage,
   PlaylistCategory,
@@ -37,8 +38,6 @@ const GEMINI_MODEL_CASCADE: readonly string[] = [
   "gemini-2.5-flash-lite",
   "gemini-3.5-flash",
   "gemini-2.5-flash",
-  "gemini-1.5-flash",
-  "gemini-1.5-flash-8b",
 ];
 
 const LLM_MAX_RETRIES = 8;
@@ -125,6 +124,8 @@ export interface CategorizeOptions {
   readonly maxTokensEstimate?: number;
   /** Optional pre-clustering physical filters applied before LLM execution. */
   readonly customFilters?: PreClusteringFilters;
+  /** Optional advanced AI categorization customization parameters. */
+  readonly customParams?: CustomCategorizationParams;
 }
 
 /**
@@ -224,8 +225,8 @@ export async function categorizeTracks(
       }
     }
 
-    const systemPrompt = buildSystemPrompt(options.strategy);
-    const userPrompt = buildUserPrompt(chunk, options.strategy);
+    const systemPrompt = buildSystemPrompt(options.strategy, options.customParams);
+    const userPrompt = buildUserPrompt(chunk, options.strategy, options.customParams);
 
     let rawContent = "";
     let usage: LlmTokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -257,6 +258,7 @@ export async function categorizeTracks(
         const parsedChunk = parseClusterRecommendation(rawContent, chunkLookup, options.strategy, {
           model: activeModel,
           usage,
+          allowOverlaps: options.customParams?.allowOverlaps ?? false,
         });
         chunkResults.push(parsedChunk);
         break;
@@ -265,7 +267,7 @@ export async function categorizeTracks(
         const isAppErr = isAppError(err);
         const isSyntaxErr = err instanceof SyntaxError;
 
-        const shouldCascade = status === 429 || (status !== null && status >= 500);
+        const shouldCascade = status === 429 || status === 404 || (status !== null && status >= 500);
         if (shouldCascade && currentModelIndex < modelCascade.length - 1) {
           currentModelIndex += 1;
           const nextModel = modelCascade[currentModelIndex];
@@ -360,12 +362,15 @@ export async function categorizeTracks(
       assignedSet.add(tid);
     }
   }
+  const finalUnassigned = new Set<SpotifyTrackId>();
   for (const tid of allUnassigned) {
-    assignedSet.add(tid);
+    if (!assignedSet.has(tid)) {
+      finalUnassigned.add(tid);
+    }
   }
   for (const track of tracks) {
     if (!assignedSet.has(track.id)) {
-      allUnassigned.push(track.id);
+      finalUnassigned.add(track.id);
     }
   }
 
@@ -373,7 +378,7 @@ export async function categorizeTracks(
     id: `rec_${Math.random().toString(36).substring(2, 11)}`,
     strategy: options.strategy,
     categories: Array.from(categoryMap.values()),
-    unassignedTrackIds: Array.from(new Set(allUnassigned)),
+    unassignedTrackIds: Array.from(finalUnassigned),
     summary: summaries.join(" ") || "Library categorized into cohesive playlists.",
     model: Array.from(new Set(chunkResults.map((c) => c.model))).join(" -> ") || options.model,
     usage: {

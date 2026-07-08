@@ -78,14 +78,68 @@ function isNumberArray(value: unknown): value is readonly number[] {
 /**
  * Strips markdown code fences (e.g., ```json ... ```) that LLMs sometimes
  * wrap around raw JSON responses despite prompt instructions.
+ * Also handles trailing non-JSON text after a valid JSON object by extracting
+ * just the root `{...}` block via brace-depth counting.
  */
 function stripMarkdownFences(input: string): string {
-  const trimmed = input.trim();
+  let trimmed = input.trim();
+
+  // Handle markdown code fences
   const fenceRegex = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;
   const match = trimmed.match(fenceRegex);
   if (match && match[1]) {
-    return match[1].trim();
+    trimmed = match[1].trim();
   }
+
+  // If the string starts with '{', extract the root JSON object by counting
+  // brace depth to handle LLMs that append trailing conversational text.
+  if (trimmed.startsWith("{")) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let endIndex = -1;
+
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+
+      if (ch === "\\") {
+        if (inString) {
+          escaped = true;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+
+      if (inString) {
+        continue;
+      }
+
+      if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          endIndex = i;
+          break;
+        }
+      }
+    }
+
+    if (endIndex > 0 && endIndex < trimmed.length - 1) {
+      // There IS trailing content after the JSON object — strip it
+      trimmed = trimmed.substring(0, endIndex + 1);
+    }
+  }
+
   return trimmed;
 }
 
@@ -99,6 +153,7 @@ export interface ParseRecommendationOptions {
   readonly usage?: LlmTokenUsage;
   readonly createdAt?: IsoDateTimeString;
   readonly idGenerator?: () => string;
+  readonly allowOverlaps?: boolean;
 }
 
 /**
@@ -208,10 +263,15 @@ export function parseClusterRecommendation(
     const color: string | null =
       isString(colorVal) && colorVal.trim().length > 0 ? colorVal.trim() : null;
 
+    const categorySeenRefs = new Set<number>();
     const trackIds: SpotifyTrackId[] = [];
     for (const ref of refsVal) {
-      if (seenRefs.has(ref)) {
-        // Skip duplicate ref assignment across categories to prevent track duplication
+      if (categorySeenRefs.has(ref)) {
+        // Always skip duplicate ref assignment within the same category
+        continue;
+      }
+      if (!options.allowOverlaps && seenRefs.has(ref)) {
+        // Skip duplicate ref assignment across categories when allowOverlaps is false
         continue;
       }
       const trackId = lookup.get(ref);
@@ -222,6 +282,7 @@ export function parseClusterRecommendation(
           { cause: { ref, category: nameVal } }
         );
       }
+      categorySeenRefs.add(ref);
       seenRefs.add(ref);
       trackIds.push(trackId);
     }

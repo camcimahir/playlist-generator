@@ -16,6 +16,8 @@
     "test:precluster": "tsx src/lib/ai/__tests__/precluster.test.ts",
     "test:api": "tsx src/lib/ai/__tests__/categorize-api.test.ts",
     "test:refine": "tsx src/lib/ai/__tests__/refine-api.test.ts",
+    "test:sources": "tsx src/bin/test-sources-diagnostics.ts",
+    "test:api-library": "tsx src/bin/test-api-library.ts",
     "test:step3": "tsx src/bin/test-normalize.ts && next dev -H 127.0.0.1"
   },
   "dependencies": {

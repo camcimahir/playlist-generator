@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type ReactElement } from "react";
+import { useState, useEffect, type ReactElement } from "react";
 import type {
   AppErrorCode,
   ClusteringStrategy,
   ClusterRecommendation,
   IsoDateTimeString,
+  SpotifyPlaylistMetadata,
   SpotifyTrack,
 } from "@/types";
 import { useSession, useSessionDispatch } from "@/context/SessionContext";
@@ -13,9 +14,10 @@ import { clearSession } from "@/context/persistence";
 import { SyncProgressBar } from "./SyncProgressBar";
 import { AudioFeatureToggle } from "./AudioFeatureToggle";
 import { LibraryMetricsCard } from "./LibraryMetricsCard";
+import { CustomizationPanel } from "@/components/dashboard/CustomizationPanel";
 
 export interface LibraryIngestionPanelProps {
-  readonly onStartSync?: (hydrateAudioFeatures: boolean) => void;
+  readonly onStartSync?: (hydrateAudioFeatures: boolean, selectedSourceIds?: readonly string[]) => void;
   readonly onTriggerCategorization?: (
     strategy: ClusteringStrategy,
     hydrateAudioFeatures: boolean
@@ -77,13 +79,128 @@ export function LibraryIngestionPanel({
     syncStatus.phase === "hydrating-features";
   const hasTracks = cachedTracksCount > 0 || (syncStatus.tracksLoaded > 0);
 
+  const availableSources = syncStatus.availableSources ?? [];
+  const selectedSourceIds = syncStatus.selectedSourceIds ?? ["liked-songs"];
+
+  const [isLoadingSources, setIsLoadingSources] = useState<boolean>(false);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
+
+   useEffect(() => {
+     let isCancelled = false;
+     async function loadSources(): Promise<void> {
+       setIsLoadingSources(true);
+       setSourcesError(null);
+       try {
+         const response = await fetch("/api/library?mode=sources");
+         const data = (await response.json()) as { ok?: boolean; value?: readonly SpotifyPlaylistMetadata[]; error?: ApiErrorPayload };
+         if (isCancelled) return;
+         if (response.ok && data.ok && Array.isArray(data.value)) {
+           dispatch({
+             type: "SET_SYNC_STATUS",
+             payload: {
+               patch: {
+                 availableSources: data.value,
+               },
+             },
+           });
+         } else {
+           setSourcesError(data.error?.message ?? "Failed to load available playlists.");
+         }
+       } catch (err: unknown) {
+         if (!isCancelled) {
+           setSourcesError(err instanceof Error ? err.message : "Network error loading playlists.");
+         }
+       } finally {
+         setIsLoadingSources(false);
+       }
+     }
+
+     // Load sources on mount (when component first renders)
+     if (availableSources.length === 0) {
+       void loadSources();
+     }
+     return () => {
+       isCancelled = true;
+     };
+   }, []); // Fixed: Empty dependency array to run only once on mount
+
+  const handleRefreshSources = async (): Promise<void> => {
+    setIsLoadingSources(true);
+    setSourcesError(null);
+    try {
+      const response = await fetch("/api/library?mode=sources");
+      const data = (await response.json()) as { ok?: boolean; value?: readonly SpotifyPlaylistMetadata[]; error?: ApiErrorPayload };
+      if (response.ok && data.ok && Array.isArray(data.value)) {
+        dispatch({
+          type: "SET_SYNC_STATUS",
+          payload: {
+            patch: {
+              availableSources: data.value,
+            },
+          },
+        });
+      } else {
+        setSourcesError(data.error?.message ?? "Failed to load available playlists.");
+      }
+    } catch (err: unknown) {
+      setSourcesError(err instanceof Error ? err.message : "Network error loading playlists.");
+    } finally {
+      setIsLoadingSources(false);
+    }
+  };
+
+  const handleToggleSource = (sourceId: string): void => {
+    let nextIds: string[];
+    if (selectedSourceIds.includes(sourceId)) {
+      nextIds = selectedSourceIds.filter((id) => id !== sourceId);
+    } else {
+      nextIds = [...selectedSourceIds, sourceId];
+    }
+    dispatch({
+      type: "SET_SYNC_STATUS",
+      payload: {
+        patch: {
+          selectedSourceIds: nextIds,
+        },
+      },
+    });
+  };
+
+  const handleSelectAllSources = (): void => {
+    const allIds = availableSources.map((s) => s.id);
+    dispatch({
+      type: "SET_SYNC_STATUS",
+      payload: {
+        patch: {
+          selectedSourceIds: allIds,
+        },
+      },
+    });
+  };
+
+  const handleResetToLikedSongs = (): void => {
+    dispatch({
+      type: "SET_SYNC_STATUS",
+      payload: {
+        patch: {
+          selectedSourceIds: ["liked-songs"],
+        },
+      },
+    });
+  };
+
   const handleStartSync = async (): Promise<void> => {
     if (onStartSync !== undefined) {
-      onStartSync(hydrateAudioFeatures);
+      onStartSync(hydrateAudioFeatures, selectedSourceIds);
       return;
     }
 
     setSyncReport(null);
+
+    const totalCombinedTrackCount = selectedSourceIds.reduce((sum, id) => {
+      const source = availableSources.find((s) => s.id === id);
+      return sum + (source?.trackCount ?? 0);
+    }, 0);
 
     const now = new Date().toISOString() as IsoDateTimeString;
     dispatch({
@@ -92,7 +209,7 @@ export function LibraryIngestionPanel({
         patch: {
           phase: "fetching-library",
           tracksLoaded: 0,
-          totalTracks: null,
+          totalTracks: totalCombinedTrackCount > 0 ? totalCombinedTrackCount : null,
           startedAt: now,
           updatedAt: now,
           lastError: null,
@@ -101,7 +218,14 @@ export function LibraryIngestionPanel({
     });
 
     try {
-      const response = await fetch(`/api/library?hydrate=${hydrateAudioFeatures ? "true" : "false"}`);
+      const response = await fetch("/api/library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selectedSourceIds,
+          hydrate: hydrateAudioFeatures,
+        }),
+      });
       const data = (await response.json()) as LibraryApiResponse;
 
       const doneTime = new Date().toISOString() as IsoDateTimeString;
@@ -191,6 +315,7 @@ export function LibraryIngestionPanel({
         body: JSON.stringify({
           tracks: Object.values(tracks),
           strategy: selectedStrategy,
+          customParams: session.customParams,
         }),
       });
       const data = (await response.json()) as CategorizeApiResponse;
@@ -221,6 +346,7 @@ export function LibraryIngestionPanel({
     { id: "sub-genre", label: "Sub-genre" },
     { id: "era", label: "Era" },
     { id: "hybrid", label: "Hybrid" },
+    { id: "custom", label: "Custom" },
   ];
 
   const syncSuccessRate =
@@ -265,13 +391,14 @@ export function LibraryIngestionPanel({
           <button
             type="button"
             onClick={() => { void handleStartSync(); }}
-            disabled={isSyncing}
+            disabled={isSyncing || selectedSourceIds.length === 0}
             className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-4 text-xs font-semibold text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 hover:text-white disabled:pointer-events-none disabled:opacity-50 sm:text-sm cursor-pointer"
+            title={selectedSourceIds.length === 0 ? "Please select at least one source playlist" : undefined}
           >
             {isSyncing ? (
               <>
                 <span className="h-3 w-3 animate-spin rounded-full border-2 border-zinc-400 border-t-transparent" />
-                <span>Syncing Library...</span>
+                <span>Syncing Sources...</span>
               </>
             ) : (
               <>
@@ -290,10 +417,148 @@ export function LibraryIngestionPanel({
                   <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
                   <path d="M16 16h5v5" />
                 </svg>
-                <span>{hasTracks ? "Re-sync Library" : "Start Library Sync"}</span>
+                <span>{hasTracks ? "Re-sync Selected Sources" : "Sync Selected Sources"}</span>
               </>
             )}
           </button>
+        </div>
+      </div>
+
+      {/* ── Source Material Selection (Multi-Source Ingestion) ── */}
+      <div className="flex flex-col gap-4 rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-4 sm:p-6 shadow-lg backdrop-blur-sm">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1DB954]/10 border border-[#1DB954]/30 text-[#1DB954]">
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                <span>Source Playlists & Library</span>
+                <span className="inline-flex items-center rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-300">
+                  {selectedSourceIds.length} selected
+                </span>
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Select Liked Songs and/or personal playlists to act as source material for AI clustering.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSelectAllSources}
+              disabled={isSyncing || availableSources.length === 0}
+              className="inline-flex h-8 items-center justify-center rounded border border-zinc-700/80 bg-zinc-900/60 px-2.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:bg-zinc-800 hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+            >
+              Select All
+            </button>
+            <button
+              type="button"
+              onClick={handleResetToLikedSongs}
+              disabled={isSyncing || availableSources.length === 0}
+              className="inline-flex h-8 items-center justify-center rounded border border-zinc-700/80 bg-zinc-900/60 px-2.5 text-[11px] font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:bg-zinc-800 hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+            >
+              Liked Songs Only
+            </button>
+            <button
+              type="button"
+              onClick={() => { void handleRefreshSources(); }}
+              disabled={isLoadingSources || isSyncing}
+              className="inline-flex h-8 w-8 items-center justify-center rounded border border-zinc-700/80 bg-zinc-900/60 text-zinc-300 transition-colors hover:border-zinc-600 hover:bg-zinc-800 hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+              title="Refresh available playlists from Spotify"
+            >
+              <svg className={`h-3.5 w-3.5 ${isLoadingSources ? "animate-spin text-[#1DB954]" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {sourcesError !== null && (
+          <div className="flex items-center justify-between rounded-lg border border-red-900/50 bg-red-950/20 px-3 py-2 text-xs text-red-300">
+            <span><strong>Playlists Error:</strong> {sourcesError}</span>
+            <button type="button" onClick={() => { setSourcesError(null); }} className="text-zinc-400 hover:text-white cursor-pointer">Dismiss</button>
+          </div>
+        )}
+
+        {/* Scrollable list of sources */}
+        <div className="max-h-64 overflow-y-auto rounded-xl border border-zinc-800/80 bg-zinc-950/60 divide-y divide-zinc-800/40">
+          {isLoadingSources && availableSources.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-8 text-center text-xs text-zinc-400">
+              <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#1DB954] border-t-transparent" />
+              <span>Loading your playlists from Spotify...</span>
+            </div>
+          ) : availableSources.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center text-xs text-zinc-400">
+              <span>No playlists found or loaded yet.</span>
+              <button
+                type="button"
+                onClick={() => { void handleRefreshSources(); }}
+                className="mt-1 text-[#1DB954] underline hover:text-[#1ed760] cursor-pointer"
+              >
+                Load Playlists
+              </button>
+            </div>
+          ) : (
+            availableSources.map((source, index) => {
+              const isSelected = selectedSourceIds.includes(source.id);
+              const isLikedSongs = source.id === "liked-songs";
+              const firstImage = source.images[0]?.url;
+
+              return (
+                <label
+                  key={`${source.id}-${index}`}
+                  className={`flex items-center justify-between p-3 transition-colors cursor-pointer select-none ${
+                    isSelected ? "bg-zinc-900/80 hover:bg-zinc-900" : "hover:bg-zinc-900/40 opacity-70 hover:opacity-100"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => { handleToggleSource(source.id); }}
+                      disabled={isSyncing}
+                      className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-[#1DB954] focus:ring-1 focus:ring-[#1DB954] focus:ring-offset-zinc-950 cursor-pointer accent-[#1DB954]"
+                    />
+                    <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md border border-zinc-800 bg-zinc-900 flex items-center justify-center">
+                      {firstImage ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img src={firstImage} alt="" className="h-full w-full object-cover" />
+                      ) : isLikedSongs ? (
+                        <div className="h-full w-full bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 flex items-center justify-center text-white font-bold text-xs">
+                          ♥
+                        </div>
+                      ) : (
+                        <span className="text-zinc-600 font-mono text-xs">♫</span>
+                      )}
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className={`text-xs font-medium truncate ${isLikedSongs ? "text-[#1DB954] font-semibold" : "text-zinc-200"}`}>
+                        {source.name}
+                      </span>
+                      {isLikedSongs && (
+                        <span className="text-[10px] text-zinc-500 font-mono uppercase tracking-wider">
+                          Default Library Source
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 pl-3 shrink-0">
+                    <span className="font-mono text-xs font-medium text-zinc-400 bg-zinc-900/80 border border-zinc-800/80 px-2 py-0.5 rounded">
+                      {source.trackCount.toLocaleString()} {source.trackCount === 1 ? "track" : "tracks"}
+                    </span>
+                  </div>
+                </label>
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -477,6 +742,9 @@ export function LibraryIngestionPanel({
           </div>
         </div>
       </div>
+
+      {/* Step 15.5: Advanced LLM Customization Panel */}
+      <CustomizationPanel />
 
       {/* Footer Action: Trigger Categorization */}
       <div className="flex flex-col items-center justify-between gap-4 border-t border-zinc-800/80 pt-6 sm:flex-row">

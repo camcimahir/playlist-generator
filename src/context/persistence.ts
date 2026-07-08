@@ -63,6 +63,9 @@ function isUserSessionShape(value: unknown): value is UserSession {
     Array.isArray(value.recommendations) &&
     "activeRecommendationId" in value &&
     Array.isArray(value.pendingRefinements) &&
+    "customParams" in value &&
+    isUnknownRecord(value.customParams) &&
+    typeof value.customParams.allowOverlaps === "boolean" &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string"
   );
@@ -81,7 +84,31 @@ type SessionMigration = (raw: UnknownRecord) => UnknownRecord;
  *
  *   1: (raw) => ({ ...raw, version: 2, newField: defaultValue }),
  */
-const SESSION_MIGRATIONS: Readonly<Record<number, SessionMigration>> = {};
+const SESSION_MIGRATIONS: Readonly<Record<number, SessionMigration>> = {
+  1: (raw) => ({
+    ...raw,
+    version: 2,
+    customParams: {
+      allowOverlaps: false,
+    },
+  }),
+  2: (raw) => {
+    const syncStatus = isUnknownRecord(raw.syncStatus) ? raw.syncStatus : {};
+    return {
+      ...raw,
+      version: 3,
+      syncStatus: {
+        ...syncStatus,
+        availableSources: Array.isArray(syncStatus.availableSources)
+          ? syncStatus.availableSources
+          : [],
+        selectedSourceIds: Array.isArray(syncStatus.selectedSourceIds)
+          ? syncStatus.selectedSourceIds
+          : ["liked-songs"],
+      },
+    };
+  },
+};
 
 const MAX_MIGRATION_STEPS = 25;
 

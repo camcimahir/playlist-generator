@@ -15,6 +15,7 @@ import { categorizeTracks, isPlaceholderLlmApiKey } from "@/lib/ai/categorize";
 import type {
   AppError,
   ClusteringStrategy,
+  CustomCategorizationParams,
   SpotifyTrack,
 } from "@/types";
 
@@ -28,6 +29,7 @@ const VALID_STRATEGIES: ReadonlySet<ClusteringStrategy> = new Set<ClusteringStra
   "era",
   "sonic-profile",
   "hybrid",
+  "custom",
 ]);
 
 /* -------------------------------------------------------------------------- */
@@ -40,6 +42,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isClusteringStrategy(value: unknown): value is ClusteringStrategy {
   return typeof value === "string" && VALID_STRATEGIES.has(value as ClusteringStrategy);
+}
+
+function isCustomCategorizationParams(value: unknown): value is CustomCategorizationParams {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (value["targetCategoryCount"] !== undefined && typeof value["targetCategoryCount"] !== "number") {
+    return false;
+  }
+  if (value["customCategoryTitles"] !== undefined) {
+    if (
+      !Array.isArray(value["customCategoryTitles"]) ||
+      !value["customCategoryTitles"].every((item) => typeof item === "string")
+    ) {
+      return false;
+    }
+  }
+  if (value["allowOverlaps"] !== undefined && typeof value["allowOverlaps"] !== "boolean") {
+    return false;
+  }
+  return true;
 }
 
 function appErrorResponse(error: AppError, status: number): NextResponse {
@@ -121,10 +144,37 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const tracks = tracksVal as readonly SpotifyTrack[];
 
+  const customParamsObj = body["customParams"];
+  let customParams: CustomCategorizationParams | undefined;
+  if (customParamsObj !== undefined) {
+    if (!isCustomCategorizationParams(customParamsObj)) {
+      return appErrorResponse(
+        createAppError("Invalid 'customParams' object in request body.", "ai/invalid-response", {
+          httpStatus: 400,
+        }),
+        400
+      );
+    }
+    customParams = {
+      targetCategoryCount:
+        typeof customParamsObj["targetCategoryCount"] === "number"
+          ? customParamsObj["targetCategoryCount"]
+          : undefined,
+      customCategoryTitles: Array.isArray(customParamsObj["customCategoryTitles"])
+        ? (customParamsObj["customCategoryTitles"] as string[])
+        : undefined,
+      allowOverlaps:
+        typeof customParamsObj["allowOverlaps"] === "boolean"
+          ? customParamsObj["allowOverlaps"]
+          : false,
+    };
+  }
+
   const result = await categorizeTracks(tracks, {
     apiKey,
     model,
     strategy: strategyVal,
+    customParams,
   });
 
   if (!result.ok) {

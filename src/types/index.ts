@@ -86,6 +86,16 @@ export interface SpotifyPlaylistRef {
 }
 
 /**
+ * Metadata for a playlist or library source available for ingestion.
+ */
+export interface SpotifyPlaylistMetadata {
+  readonly id: string;
+  readonly name: string;
+  readonly trackCount: number;
+  readonly images: readonly SpotifyImage[];
+}
+
+/**
  * Optional audio-feature analysis for a track (Spotify `audio-features`
  * endpoint). Used by the AI engine to cluster by "sonic profile".
  * Every field is nullable because the endpoint may omit analysis for
@@ -169,7 +179,17 @@ export type ClusteringStrategy =
   | "sub-genre"
   | "era"
   | "sonic-profile"
-  | "hybrid";
+  | "hybrid"
+  | "custom";
+
+/**
+ * User-specified parameters for advanced AI clustering customization.
+ */
+export interface CustomCategorizationParams {
+  readonly targetCategoryCount?: number;
+  readonly customCategoryTitles?: readonly string[];
+  readonly allowOverlaps: boolean;
+}
 
 /**
  * A category proposed by the AI (or edited by the user) that will eventually
@@ -274,6 +294,7 @@ export type SpotifyScope =
   | "user-read-private"
   | "user-read-email"
   | "playlist-read-private"
+  | "playlist-read-collaborative"
   | "playlist-modify-private"
   | "playlist-modify-public";
 
@@ -306,6 +327,8 @@ export interface LibrarySyncStatus {
   readonly lastError: AppError | null;
   readonly startedAt: IsoDateTimeString | null;
   readonly updatedAt: IsoDateTimeString | null;
+  readonly availableSources: readonly SpotifyPlaylistMetadata[];
+  readonly selectedSourceIds: readonly string[];
 }
 
 /**
@@ -329,6 +352,8 @@ export interface UserSession {
   readonly activeRecommendationId: string | null;
   /** Pending refinement prompts awaiting model response. */
   readonly pendingRefinements: readonly RefinementPrompt[];
+  /** Advanced clustering customization parameters. */
+  readonly customParams: CustomCategorizationParams;
   readonly createdAt: IsoDateTimeString;
   readonly updatedAt: IsoDateTimeString;
 }

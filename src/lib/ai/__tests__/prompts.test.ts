@@ -131,10 +131,15 @@ console.log("-------------------------------------------------------------------
 // --- STEP 3: Verify Refinement System & User Prompts ---
 console.log("🧪 Step 3: Inspecting & Verifying Refinement Prompts...");
 
-const refSysPrompt = buildRefinementSystemPrompt();
-assertContains("buildRefinementSystemPrompt()", refSysPrompt, GUARDRAIL_1_NO_MARKDOWN, "Guardrail 1 (No Markdown Fencing)");
-assertContains("buildRefinementSystemPrompt()", refSysPrompt, GUARDRAIL_2_REF_ACCOUNTING, "Guardrail 2 (Strict Ref Accounting)");
-assertContains("buildRefinementSystemPrompt()", refSysPrompt, GUARDRAIL_3_SCHEMA_SNIPPET, "Guardrail 3 (Strict Output Schema)");
+const refSysPrompt = buildRefinementSystemPrompt(3);
+assertContains("buildRefinementSystemPrompt(3)", refSysPrompt, GUARDRAIL_1_NO_MARKDOWN, "Guardrail 1 (No Markdown Fencing)");
+assertContains("buildRefinementSystemPrompt(3)", refSysPrompt, GUARDRAIL_2_REF_ACCOUNTING, "Guardrail 2 (Strict Ref Accounting)");
+assertContains("buildRefinementSystemPrompt(3)", refSysPrompt, GUARDRAIL_3_SCHEMA_SNIPPET, "Guardrail 3 (Strict Output Schema)");
+
+const deltaSysPrompt = buildRefinementSystemPrompt(1000);
+assertContains("buildRefinementSystemPrompt(1000)", deltaSysPrompt, "SUPPORTED OPERATIONS", "Delta Protocol Supported Operations");
+assertContains("buildRefinementSystemPrompt(1000)", deltaSysPrompt, '"operations": [', "Delta Protocol Operations Schema");
+
 
 const mockRecommendation = {
   categories: [

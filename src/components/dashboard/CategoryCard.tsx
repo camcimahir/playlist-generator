@@ -61,7 +61,7 @@ export function CategoryCard({
   }
 
   // Determine list of items to render: prioritize mapping category.trackIds against trackMap
-  const itemsToRender: readonly {
+  const rawItemsToRender: readonly {
     readonly trackId: SpotifyTrackId;
     readonly track: SpotifyTrack | undefined;
   }[] =
@@ -70,6 +70,13 @@ export function CategoryCard({
       : tracks !== undefined
       ? tracks.map((t) => ({ trackId: t.id, track: t }))
       : category.trackIds.map((id) => ({ trackId: id, track: undefined }));
+
+  const seenTrackIds = new Set<string>();
+  const itemsToRender = rawItemsToRender.filter((item) => {
+    if (seenTrackIds.has(item.trackId)) return false;
+    seenTrackIds.add(item.trackId);
+    return true;
+  });
 
   // Determine styling theme based on whether this is the unassigned review pool
   const containerClasses = isUnassigned
@@ -241,7 +248,7 @@ export function CategoryCard({
                 if (track === undefined) {
                   return (
                     <div
-                      key={trackId}
+                      key={`${trackId}-${index}`}
                       data-track-id={trackId}
                       data-category-id={category.id}
                       data-missing-track="true"
@@ -283,7 +290,7 @@ export function CategoryCard({
 
                 return (
                   <div
-                    key={track.id}
+                    key={`${track.id}-${index}`}
                     data-track-id={track.id}
                     data-category-id={category.id}
                     data-drag-handle="true"

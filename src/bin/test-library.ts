@@ -3,7 +3,7 @@
  *
  * Run with:  npx tsx src/bin/test-library.ts
  */
-import { fetchUserLibrary, hydrateAudioFeatures } from "../lib/spotify/library";
+import { fetchUserLibrary, hydrateAudioFeatures, fetchUserPlaylists, fetchLibrarySources } from "../lib/spotify/library";
 import { SPOTIFY_API_BASE_URL } from "../lib/spotify/config";
 import type { SpotifyTrack } from "../types";
 
@@ -163,6 +163,97 @@ async function runTests(): Promise<void> {
   console.log("✅ Success! Audio features hydrated cleanly without mutating original objects.");
   console.log(`   Track 1 Tempo: ${t1?.audioFeatures?.tempo} BPM`);
   console.log(`   Track 2 Features: ${t2?.audioFeatures === null ? "null (as expected)" : "present"}`);
+  console.log("");
+
+  // 3. Test fetchUserPlaylists and fetchLibrarySources deduplication
+  console.log("🧪 Test Case C: Testing fetchUserPlaylists & fetchLibrarySources strict deduplication...");
+  const mockTrack3 = {
+    id: "track_3",
+    uri: "spotify:track:track_3",
+    name: "Quantum Beats",
+    duration_ms: 200_000,
+    popularity: 70,
+    explicit: false,
+    is_local: false,
+    artists: [{ id: "artist_1", name: "Synthwave AI", uri: "spotify:artist:artist_1" }],
+    album: mockTrack1.album,
+  };
+
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const url = input.toString();
+    if (url === `${SPOTIFY_API_BASE_URL}/me/playlists?limit=50`) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "custom_playlist_1",
+              name: "My AI Favorites",
+              tracks: { total: 2 },
+              images: [{ url: "https://example.com/cover.png", width: 300, height: 300 }],
+            },
+          ],
+          limit: 50,
+          offset: 0,
+          total: 1,
+          next: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url === `${SPOTIFY_API_BASE_URL}/me/tracks?limit=50`) {
+      return new Response(
+        JSON.stringify({
+          items: [{ added_at: "2026-07-04T00:00:00Z", track: mockTrack1 }, { added_at: "2026-07-04T01:00:00Z", track: mockTrack2 }],
+          limit: 50,
+          offset: 0,
+          total: 2,
+          next: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url === `${SPOTIFY_API_BASE_URL}/playlists/custom_playlist_1/items?limit=50`) {
+      // Contains mockTrack1 (duplicate!) and mockTrack3 (new!)
+      return new Response(
+        JSON.stringify({
+          items: [{ added_at: "2026-07-04T02:00:00Z", track: mockTrack1 }, { added_at: "2026-07-04T03:00:00Z", track: mockTrack3 }],
+          limit: 50,
+          offset: 0,
+          total: 2,
+          next: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  const playlistsRes = await fetchUserPlaylists("mock_token");
+  if (!playlistsRes.ok) {
+    console.error("❌ Test Case C failed (playlists):", playlistsRes.error.message);
+    process.exit(1);
+  }
+  if (playlistsRes.value.length !== 1 || playlistsRes.value[0]?.id !== "custom_playlist_1") {
+    console.error("❌ Test Case C failed: unexpected playlists list:", playlistsRes.value);
+    process.exit(1);
+  }
+
+  const multiRes = await fetchLibrarySources("mock_token", ["liked-songs", "custom_playlist_1"]);
+  if (!multiRes.ok) {
+    console.error("❌ Test Case C failed (multi-source):", multiRes.error.message);
+    process.exit(1);
+  }
+  if (multiRes.value.tracks.length !== 3) {
+    console.error(`❌ Test Case C failed: expected 3 deduplicated tracks, got ${multiRes.value.tracks.length}`);
+    process.exit(1);
+  }
+  const trackIds: string[] = multiRes.value.tracks.map((t) => t.id as string);
+  if (!trackIds.includes("track_1") || !trackIds.includes("track_2") || !trackIds.includes("track_3")) {
+    console.error("❌ Test Case C failed: missing expected tracks:", trackIds);
+    process.exit(1);
+  }
+
+  console.log("✅ Success! Multi-source scraping retrieved 4 total track entries and cleanly deduplicated to 3 unique tracks.");
   console.log("");
 }
 

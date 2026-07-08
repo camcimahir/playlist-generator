@@ -16,6 +16,8 @@ import type {
   Paginated,
   RateLimitPolicy,
   Result,
+  SpotifyPlaylistId,
+  SpotifyPlaylistMetadata,
   SpotifyTrack,
   SpotifyTrackId,
 } from "@/types";
@@ -25,6 +27,7 @@ import { DEFAULT_RATE_LIMIT_POLICY, SPOTIFY_API_BASE_URL } from "@/lib/spotify/c
 import {
   normalizeNullableAudioFeatures,
   normalizePaginated,
+  normalizePlaylistMetadataPage,
   normalizeTrack,
 } from "@/lib/spotify/normalize";
 
@@ -73,8 +76,8 @@ function normalizeSavedTrackItem(rawItem: unknown, index: number): Result<Spotif
     );
   }
 
-  const rawTrack = rawItem.track;
-  if (rawTrack === null) {
+  const rawTrack = rawItem.track ?? rawItem.item;
+  if (rawTrack === null || rawTrack === undefined) {
     return resultOk(null);
   }
 
@@ -234,6 +237,14 @@ export async function fetchUserLibrary(
       }
     }
 
+    if (
+      page.items.length === 0 ||
+      page.next === currentUrl ||
+      (typeof page.total === "number" && Number.isFinite(page.total) && page.total > 0 && (page.offset + page.items.length >= page.total || accumulatedTracks.length >= page.total)) ||
+      pagesFetched >= 200
+    ) {
+      break;
+    }
     currentUrl = page.next;
   }
 
@@ -359,4 +370,373 @@ export async function hydrateAudioFeatures(
   });
 
   return { ok: true, value: hydratedTracks };
+}
+
+/**
+ * Fetches the authenticated user's playlists across all paginated pages.
+ */
+export async function fetchUserPlaylists(
+  accessToken: string,
+  options: SpotifyFetchOptions = {},
+): Promise<Result<readonly SpotifyPlaylistMetadata[], AppError>> {
+  const policy: RateLimitPolicy = options.policy ?? DEFAULT_RATE_LIMIT_POLICY;
+  const accumulatedPlaylists: SpotifyPlaylistMetadata[] = [];
+  let pagesFetched = 0;
+  let currentUrl: string | null = `${SPOTIFY_API_BASE_URL}/me/playlists?limit=${policy.pageSize}`;
+
+  while (currentUrl !== null) {
+    const pageResult: Result<unknown, AppError> = await spotifyFetch<unknown>(currentUrl, {
+      ...options,
+      accessToken,
+      policy,
+    });
+
+    if (!pageResult.ok) {
+      if (
+        pageResult.error.code === "auth/unauthorized" ||
+        pageResult.error.code === "spotify/rate-limited" ||
+        pageResult.error.code === "auth/token-refresh-failed"
+      ) {
+        return pageResult;
+      }
+      return {
+        ok: false,
+        error: createAppError(
+          `Spotify playlist pagination failed: ${pageResult.error.message}`,
+          "spotify/pagination-failed",
+          {
+            cause: pageResult.error.cause ?? pageResult.error,
+            httpStatus: pageResult.error.httpStatus,
+            retryAfterSeconds: pageResult.error.retryAfterSeconds,
+            retryable: pageResult.error.retryable,
+          },
+        ),
+      };
+    }
+
+    console.log(`[fetchUserPlaylists] Page ${pagesFetched + 1}: url=${currentUrl}, rawItems=${isRecord(pageResult.value) && Array.isArray(pageResult.value.items) ? pageResult.value.items.length : 'none'}, total=${isRecord(pageResult.value) ? pageResult.value.total : 'none'}`);
+
+    const normalizedPageResult = normalizePlaylistMetadataPage(pageResult.value);
+    if (!normalizedPageResult.ok) {
+      return {
+        ok: false,
+        error: createAppError(
+          `Spotify playlist pagination failed: ${normalizedPageResult.error.message}`,
+          "spotify/pagination-failed",
+          {
+            cause: normalizedPageResult.error.cause ?? normalizedPageResult.error,
+            retryable: false,
+          },
+        ),
+      };
+    }
+
+    const page: Paginated<SpotifyPlaylistMetadata> = normalizedPageResult.value;
+    console.log(`[fetchUserPlaylists] Normalized page ${pagesFetched + 1}: items=${page.items.length}, offset=${page.offset}, total=${page.total}, next=${page.next}`);
+    pagesFetched += 1;
+    for (let index = 0; index < page.items.length; index += 1) {
+      const item = page.items[index];
+      if (item !== undefined) {
+        accumulatedPlaylists.push(item);
+      }
+    }
+    if (
+      page.items.length === 0 ||
+      page.next === currentUrl ||
+      (typeof page.total === "number" && Number.isFinite(page.total) && page.total > 0 && (page.offset + page.items.length >= page.total || accumulatedPlaylists.length >= page.total)) ||
+      accumulatedPlaylists.length >= 2500 ||
+      pagesFetched >= 50
+    ) {
+      break;
+    }
+    currentUrl = page.next;
+  }
+
+  return { ok: true, value: accumulatedPlaylists };
+}
+
+/**
+ * Fetches all tracks from a specific Spotify playlist across all paginated pages.
+ */
+export async function fetchPlaylistTracks(
+  playlistId: SpotifyPlaylistId | string,
+  accessToken: string,
+  onProgress?: LibraryProgressCallback,
+  options: SpotifyFetchOptions = {},
+): Promise<Result<LibrarySyncResult, AppError>> {
+  const policy: RateLimitPolicy = options.policy ?? DEFAULT_RATE_LIMIT_POLICY;
+  const accumulatedTracks: SpotifyTrack[] = [];
+  let totalTracks: number | null = null;
+  let pagesFetched = 0;
+
+  let currentUrl: string | null = `${SPOTIFY_API_BASE_URL}/playlists/${encodeURIComponent(playlistId)}/items?limit=${policy.pageSize}`;
+
+  if (onProgress !== undefined) {
+    try {
+      await onProgress(0, null);
+    } catch (cause: unknown) {
+      return {
+        ok: false,
+        error: createAppError("Progress callback threw an exception before fetching began.", "spotify/pagination-failed", {
+          cause,
+          retryable: false,
+        }),
+      };
+    }
+  }
+
+  while (currentUrl !== null) {
+    const pageResult: Result<unknown, AppError> = await spotifyFetch<unknown>(currentUrl, {
+      ...options,
+      accessToken,
+      policy,
+    });
+
+    if (!pageResult.ok) {
+      if (
+        pageResult.error.code === "auth/unauthorized" ||
+        pageResult.error.code === "spotify/rate-limited" ||
+        pageResult.error.code === "auth/token-refresh-failed"
+      ) {
+        return pageResult;
+      }
+      return {
+        ok: false,
+        error: createAppError(
+          `Spotify playlist tracks pagination failed: ${pageResult.error.message}`,
+          "spotify/pagination-failed",
+          {
+            cause: pageResult.error.cause ?? pageResult.error,
+            httpStatus: pageResult.error.httpStatus,
+            retryAfterSeconds: pageResult.error.retryAfterSeconds,
+            retryable: pageResult.error.retryable,
+          },
+        ),
+      };
+    }
+
+    const normalizedPageResult: Result<Paginated<SpotifyTrack>, AppError> = normalizeSavedTrackPage(pageResult.value);
+
+    if (!normalizedPageResult.ok) {
+      return {
+        ok: false,
+        error: createAppError(
+          `Spotify playlist tracks pagination failed: ${normalizedPageResult.error.message}`,
+          "spotify/pagination-failed",
+          {
+            cause: normalizedPageResult.error.cause ?? normalizedPageResult.error,
+            retryable: false,
+          },
+        ),
+      };
+    }
+
+    const page: Paginated<SpotifyTrack> = normalizedPageResult.value;
+    totalTracks = page.total;
+    pagesFetched += 1;
+
+    for (let index = 0; index < page.items.length; index += 1) {
+      const item = page.items[index];
+      if (item !== undefined) {
+        accumulatedTracks.push(item);
+      }
+    }
+
+    if (onProgress !== undefined) {
+      try {
+        await onProgress(accumulatedTracks.length, totalTracks);
+      } catch (cause: unknown) {
+        return {
+          ok: false,
+          error: createAppError("Progress callback threw an exception during pagination.", "spotify/pagination-failed", {
+            cause,
+            retryable: false,
+          }),
+        };
+      }
+    }
+
+    if (
+      page.items.length === 0 ||
+      page.next === currentUrl ||
+      (typeof page.total === "number" && Number.isFinite(page.total) && page.total > 0 && (page.offset + page.items.length >= page.total || accumulatedTracks.length >= page.total)) ||
+      pagesFetched >= 200
+    ) {
+      break;
+    }
+    currentUrl = page.next;
+  }
+
+  return {
+    ok: true,
+    value: {
+      tracks: accumulatedTracks,
+      spotifyReportedTotal: totalTracks ?? accumulatedTracks.length,
+      pagesFetched,
+    },
+  };
+}
+
+/**
+ * Main ingestion orchestrator that loops through all selected source IDs.
+ * If ID is 'liked-songs', calls fetchUserLibrary. Otherwise calls fetchPlaylistTracks.
+ * Implements a strict deduplication map using SpotifyTrackId before returning the combined array.
+ */
+export async function fetchLibrarySources(
+  accessToken: string,
+  selectedSourceIds: readonly string[],
+  onProgress?: LibraryProgressCallback,
+  options: SpotifyFetchOptions = {},
+): Promise<Result<LibrarySyncResult, AppError>> {
+  const sourceIds = selectedSourceIds.length > 0 ? selectedSourceIds : ["liked-songs"];
+  const allFetchedTracks: SpotifyTrack[] = [];
+  let totalSpotifyReportedTotal = 0;
+  let totalPagesFetched = 0;
+
+  if (onProgress !== undefined) {
+    try {
+      await onProgress(0, null);
+    } catch (cause: unknown) {
+      return {
+        ok: false,
+        error: createAppError("Progress callback threw an exception before fetching began.", "spotify/pagination-failed", {
+          cause,
+          retryable: false,
+        }),
+      };
+    }
+  }
+
+  const failedSources: string[] = [];
+  let lastError: AppError | null = null;
+
+  for (let i = 0; i < sourceIds.length; i++) {
+    const sourceId = sourceIds[i];
+    if (sourceId === undefined) continue;
+    const previousTracksCount = allFetchedTracks.length;
+    const sourceProgressCallback: LibraryProgressCallback | undefined =
+      onProgress !== undefined
+        ? async (loaded, _total) => {
+            await onProgress(previousTracksCount + loaded, null);
+          }
+        : undefined;
+
+    let sourceResult: Result<LibrarySyncResult, AppError>;
+    if (sourceId === "liked-songs") {
+      sourceResult = await fetchUserLibrary(accessToken, sourceProgressCallback, options);
+    } else {
+      sourceResult = await fetchPlaylistTracks(sourceId, accessToken, sourceProgressCallback, options);
+    }
+
+    if (!sourceResult.ok) {
+      failedSources.push(sourceId);
+      lastError = sourceResult.error;
+      console.warn(
+        `[fetchLibrarySources] Skipping source ${sourceId} due to error (${sourceResult.error.httpStatus ?? "unknown"}):`,
+        sourceResult.error.message,
+      );
+      if (sourceIds.length === 1 || (allFetchedTracks.length === 0 && failedSources.length === sourceIds.length)) {
+        return sourceResult;
+      }
+    } else {
+      allFetchedTracks.push(...sourceResult.value.tracks);
+      totalSpotifyReportedTotal += sourceResult.value.spotifyReportedTotal;
+      totalPagesFetched += sourceResult.value.pagesFetched;
+    }
+
+    // CRITICAL: Prevent Spotify 429s by pausing between playlist requests
+    if (i < sourceIds.length - 1) {
+      await new Promise(resolve => setTimeout(resolve, 800));
+    }
+  }
+
+  if (allFetchedTracks.length === 0 && lastError !== null) {
+    return resultErr(lastError);
+  }
+
+  const deduplicatedMap = new Map<SpotifyTrackId, SpotifyTrack>();
+  const seenContentSignatures = new Set<string>();
+
+  for (const track of allFetchedTracks) {
+    if (deduplicatedMap.has(track.id)) {
+      continue;
+    }
+    const primaryArtist = track.artists[0]?.name.toLowerCase().trim() ?? "";
+    const title = track.name.toLowerCase().trim();
+    const signature = `${primaryArtist}:::${title}`;
+
+    if (seenContentSignatures.has(signature)) {
+      continue;
+    }
+
+    deduplicatedMap.set(track.id, track);
+    seenContentSignatures.add(signature);
+  }
+  const deduplicatedTracks = Array.from(deduplicatedMap.values());
+
+  if (onProgress !== undefined) {
+    try {
+      await onProgress(deduplicatedTracks.length, totalSpotifyReportedTotal);
+    } catch (cause: unknown) {
+      return {
+        ok: false,
+        error: createAppError("Progress callback threw an exception during final progress reporting.", "spotify/pagination-failed", {
+          cause,
+          retryable: false,
+        }),
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      tracks: deduplicatedTracks,
+      spotifyReportedTotal: totalSpotifyReportedTotal,
+      pagesFetched: totalPagesFetched,
+    },
+  };
+}
+
+/**
+ * Fetches available playlists for ingestion (Mock Liked Songs entry + user playlists).
+ */
+export async function fetchAvailableSources(
+  accessToken: string,
+  options: SpotifyFetchOptions = {},
+): Promise<Result<readonly SpotifyPlaylistMetadata[], AppError>> {
+  let likedSongsCount = 0;
+  const likedSongsResult = await spotifyFetch<unknown>(`${SPOTIFY_API_BASE_URL}/me/tracks?limit=1`, {
+    ...options,
+    accessToken,
+  });
+  if (likedSongsResult.ok && isRecord(likedSongsResult.value) && typeof likedSongsResult.value.total === "number" && Number.isFinite(likedSongsResult.value.total)) {
+    likedSongsCount = likedSongsResult.value.total;
+  }
+
+  const playlistsResult = await fetchUserPlaylists(accessToken, options);
+  if (!playlistsResult.ok) {
+    return playlistsResult;
+  }
+
+  const uniquePlaylistsMap = new Map<string, SpotifyPlaylistMetadata>();
+  for (const playlist of playlistsResult.value) {
+    if (!uniquePlaylistsMap.has(playlist.id)) {
+      uniquePlaylistsMap.set(playlist.id, playlist);
+    }
+  }
+  const deduplicatedPlaylists = Array.from(uniquePlaylistsMap.values());
+  console.log(`[fetchAvailableSources] Total unique playlists found: ${deduplicatedPlaylists.length}`);
+
+  const likedSongsEntry: SpotifyPlaylistMetadata = {
+    id: "liked-songs",
+    name: "Liked Songs",
+    trackCount: likedSongsCount,
+    images: [{ url: "https://misc.scdn.co/liked-songs/liked-songs-300.png", width: 300, height: 300 }],
+  };
+
+  return {
+    ok: true,
+    value: [likedSongsEntry, ...deduplicatedPlaylists],
+  };
 }

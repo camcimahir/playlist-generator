@@ -10,6 +10,7 @@
 import type {
   CategoryId,
   ClusterRecommendation,
+  CustomCategorizationParams,
   IsoDateTimeString,
   LibrarySyncStatus,
   PlaylistCategory,
@@ -25,7 +26,7 @@ import type {
  * Bump this whenever the shape of `UserSession` changes, and add a matching
  * entry to the migration registry in `persistence.ts`.
  */
-export const SESSION_SCHEMA_VERSION = 1;
+export const SESSION_SCHEMA_VERSION = 3;
 
 function nowIso(): IsoDateTimeString {
   return new Date().toISOString() as IsoDateTimeString;
@@ -44,6 +45,8 @@ export function createInitialSession(): UserSession {
     lastError: null,
     startedAt: null,
     updatedAt: null,
+    availableSources: [],
+    selectedSourceIds: ["liked-songs"],
   };
 
   return {
@@ -56,6 +59,9 @@ export function createInitialSession(): UserSession {
     recommendations: [],
     activeRecommendationId: null,
     pendingRefinements: [],
+    customParams: {
+      allowOverlaps: false,
+    },
     createdAt: timestamp,
     updatedAt: timestamp,
   };
@@ -138,6 +144,10 @@ export type SessionAction =
   | {
       readonly type: "REMOVE_REFINEMENT_PROMPT";
       readonly payload: { readonly promptId: string };
+    }
+  | {
+      readonly type: "SET_CUSTOM_PARAMS";
+      readonly payload: { readonly params: Partial<CustomCategorizationParams> };
     };
 
 /* -------------------------------------------------------------------------- */
@@ -201,6 +211,13 @@ export function sessionReducer(state: UserSession, action: SessionAction): UserS
         pendingRefinements: state.pendingRefinements.filter(
           (prompt) => prompt.id !== action.payload.promptId,
         ),
+        updatedAt: nowIso(),
+      };
+
+    case "SET_CUSTOM_PARAMS":
+      return {
+        ...state,
+        customParams: { ...state.customParams, ...action.payload.params },
         updatedAt: nowIso(),
       };
 

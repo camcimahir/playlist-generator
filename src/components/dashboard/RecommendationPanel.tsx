@@ -9,6 +9,7 @@ import type {
   SpotifyTrackId,
 } from "@/types";
 import { CategoryCard } from "./CategoryCard";
+import { RefinementInputBar } from "./CustomizationPanel";
 
 export interface RecommendationPanelProps {
   readonly recommendation: ClusterRecommendation;
@@ -215,6 +216,9 @@ export function RecommendationPanel({
             />
           </div>
         ) : null}
+
+        {/* Step 15.5: Two-Pass Refinement Input Bar */}
+        <RefinementInputBar recommendation={recommendation} trackMap={trackMap} />
       </div>
     </div>
   );

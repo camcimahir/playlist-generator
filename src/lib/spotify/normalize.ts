@@ -11,6 +11,7 @@ import type {
   SpotifyAuthTokens,
   SpotifyImage,
   SpotifyPlaylistId,
+  SpotifyPlaylistMetadata,
   SpotifyPlaylistRef,
   SpotifyScope,
   SpotifyTrack,
@@ -484,9 +485,8 @@ export function isSpotifyTrackPayload(value: unknown): value is RawSpotifyTrackP
   return value.type === undefined || value.type === "track";
 }
 
-/** Type guard for the `/me/tracks` saved-track item wrapper. */
 export function isSpotifySavedTrackItemPayload(value: unknown): value is RawSavedTrackItemPayload {
-  return isRecord(value) && isString(value.added_at) && isSpotifyTrackPayload(value.track);
+  return isRecord(value) && isString(value.added_at) && (isSpotifyTrackPayload(value.track) || isSpotifyTrackPayload(value.item));
 }
 
 /** Type guard for Spotify's `/me/tracks` page payload. */
@@ -643,6 +643,61 @@ export function normalizeSpotifyPlaylist(raw: unknown): Result<SpotifyPlaylistRe
   });
 }
 
+/** Normalizes a Spotify playlist object into metadata for library ingestion. */
+export function normalizeSpotifyPlaylistMetadata(raw: unknown): Result<SpotifyPlaylistMetadata, AppError> {
+  if (!isRecord(raw) || !isString(raw.id) || raw.id.length === 0) {
+    return resultErr(schemaError("Invalid Spotify playlist metadata object", raw));
+  }
+
+  const name = isString(raw.name) ? raw.name : "";
+  let trackCount = 0;
+  if (isRecord(raw.tracks) && isIntegerNumber(raw.tracks.total) && raw.tracks.total >= 0) {
+    trackCount = raw.tracks.total;
+  } else if (isRecord(raw.items) && isIntegerNumber(raw.items.total) && raw.items.total >= 0) {
+    trackCount = raw.items.total;
+  } else if (isRecord(raw.item) && isIntegerNumber(raw.item.total) && raw.item.total >= 0) {
+    trackCount = raw.item.total;
+  } else if (isIntegerNumber(raw.tracks) && raw.tracks >= 0) {
+    trackCount = raw.tracks;
+  } else if (isIntegerNumber(raw.items) && raw.items >= 0) {
+    trackCount = raw.items;
+  } else if (isIntegerNumber(raw.total_items) && raw.total_items >= 0) {
+    trackCount = raw.total_items;
+  } else if (isIntegerNumber(raw.total_tracks) && raw.total_tracks >= 0) {
+    trackCount = raw.total_tracks;
+  } else if (isIntegerNumber(raw.items_count) && raw.items_count >= 0) {
+    trackCount = raw.items_count;
+  } else if (isIntegerNumber(raw.tracks_count) && raw.tracks_count >= 0) {
+    trackCount = raw.tracks_count;
+  }
+
+  const images: SpotifyImage[] = [];
+  if (Array.isArray(raw.images)) {
+    for (const image of raw.images) {
+      const imageResult = normalizeSpotifyImage(image);
+      if (imageResult.ok) {
+        images.push(imageResult.value);
+      }
+    }
+  }
+
+  return resultOk({
+    id: raw.id,
+    name,
+    trackCount,
+    images,
+  });
+}
+
+/** Normalizes a paginated list of playlist metadata objects from /me/playlists. */
+export function normalizePlaylistMetadataPage(
+  rawPage: unknown,
+): Result<Paginated<SpotifyPlaylistMetadata>, AppError> {
+  return normalizePaginated(rawPage, (rawItem, _index) =>
+    normalizeSpotifyPlaylistMetadata(rawItem),
+  );
+}
+
 interface RawSpotifyUserProfilePayload {
   readonly id: string;
   readonly display_name?: string | null;
@@ -792,6 +847,7 @@ const KNOWN_SPOTIFY_SCOPES: ReadonlySet<string> = new Set<SpotifyScope>([
   "user-read-private",
   "user-read-email",
   "playlist-read-private",
+  "playlist-read-collaborative",
   "playlist-modify-private",
   "playlist-modify-public",
 ]);

@@ -151,6 +151,30 @@ try {
   assert(false, `Extra Test failed unexpectedly: ${err instanceof Error ? err.message : String(err)}`);
 }
 
+// --- TEST CASE D: Overlapping Track Assignments (allowOverlaps: true) ---
+console.log("\n🧪 Test Case D: Overlapping Track Assignments (allowOverlaps: true)...");
+const overlapJson = JSON.stringify({
+  categories: [
+    { name: "Playlist A", trackRefs: [1, 2, 3] },
+    { name: "Playlist B", trackRefs: [2, 3, 4] }, // Refs 2 and 3 are in both playlists!
+  ],
+  unassignedTrackRefs: [5, 6, 7, 8, 9, 10],
+});
+
+try {
+  const result = parseClusterRecommendation(overlapJson, mockLookup, "custom", {
+    allowOverlaps: true,
+  });
+  assert(result.categories[0]?.trackIds.length === 3, "Playlist A received tracks 1, 2, 3");
+  assert(result.categories[1]?.trackIds.length === 3, "Playlist B received tracks 2, 3, 4 with allowOverlaps: true");
+  assert(
+    result.categories[0]?.trackIds[1] === result.categories[1]?.trackIds[0],
+    "Track 2 is shared between Playlist A and Playlist B"
+  );
+} catch (err: unknown) {
+  assert(false, `Test Case D failed unexpectedly: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 console.log();
 if (failed) {
   console.error("❌ One or more verification checks failed.");

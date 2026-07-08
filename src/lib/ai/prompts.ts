@@ -1,4 +1,4 @@
-import type { ClusteringStrategy, CompressedTrack } from "@/types";
+import type { ClusteringStrategy, CompressedTrack, CustomCategorizationParams } from "@/types";
 
 /**
  * Detailed instructions for each clustering strategy supported by the AI engine.
@@ -54,6 +54,13 @@ Synthesize all available metadata signals—mood, genre tags, release era, and s
 - Balance genre consistency with emotional flow and era compatibility.
 - Act like an expert DJ or radio programmer designing signature playlists for a discerning music lover.
 `.trim(),
+
+  custom: `
+STRATEGY: CUSTOM
+Group tracks according to user-specified custom parameters and categories.
+- Organize tracks into cohesive groupings tailored to the provided custom category titles and parameters.
+- Ensure every track is thoughtfully placed according to the user's customized structure.
+`.trim(),
 };
 
 /**
@@ -65,8 +72,28 @@ Synthesize all available metadata signals—mood, genre tags, release era, and s
  * @param strategy - The clustering strategy selected by the user.
  * @returns The complete system prompt string.
  */
-export function buildSystemPrompt(strategy: ClusteringStrategy): string {
+export function buildSystemPrompt(
+  strategy: ClusteringStrategy,
+  customParams?: CustomCategorizationParams
+): string {
   const strategyInstruction = STRATEGY_INSTRUCTIONS[strategy];
+
+  const targetCountRule = customParams?.targetCategoryCount
+    ? `- Organize tracks into exactly ${customParams.targetCategoryCount} cohesive categories.`
+    : `- Organize tracks into a concise set of 4 to 10 cohesive categories (do not create dozens of fragmented micro-categories).`;
+
+  const overlapRule = customParams?.allowOverlaps
+    ? `- You are permitted to assign a single track reference integer to multiple categories if it fits both thematically.`
+    : `- Each track 'ref' should be assigned to exactly ONE category in the 'categories' array.`;
+
+  const customTitlesRule =
+    customParams?.customCategoryTitles && customParams.customCategoryTitles.length > 0
+      ? `\n- You MUST strictly use the following exact titles as the JSON keys/category names: ${JSON.stringify(customParams.customCategoryTitles)}.`
+      : "";
+
+  const refAccountingRule = customParams?.allowOverlaps
+    ? `- Every single input \`ref\` integer must appear at least once across the output categories or inside \`unassignedTrackRefs\`. Do not omit or invent track \`ref\` numbers.`
+    : `- Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers.`;
 
   return `You are an expert AI music curator and playlist architect for Spotify.
 Your task is to analyze a user's library of saved songs (provided as compressed metadata objects) and organize them into thoughtful, cohesive playlists according to a specific clustering strategy.
@@ -89,10 +116,10 @@ ${strategyInstruction}
 3. CORE CLUSTERING & REFERENCE ACCOUNTING RULES
 - You MUST analyze the provided array of compressed track objects.
 - Group EVERY track reference ('ref') into logical categories based on the requested strategy.
-- Organize tracks into a concise set of 4 to 10 cohesive categories (do not create dozens of fragmented micro-categories).
-- Each track 'ref' should be assigned to exactly ONE category in the 'categories' array.
+${targetCountRule}
+${overlapRule}${customTitlesRule}
 - If a track cannot be confidently placed into any cohesive playlist category, place its integer 'ref' into the 'unassignedTrackRefs' array.
-- Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers.
+${refAccountingRule}
 - Assign a confidence score ('confidenceScore') between 0.00 and 1.00 to each category based on how cohesive and well-defined the grouping is.
 - Assign an optional hex accent color ('accentColor', e.g., "#1DB954", "#FF5733", "#8E44AD") to each category that visually complements the playlist's theme.
 
@@ -130,14 +157,19 @@ Expected JSON Schema Structure:
  */
 export function buildUserPrompt(
   tracks: readonly CompressedTrack[],
-  strategy: ClusteringStrategy
+  strategy: ClusteringStrategy,
+  customParams?: CustomCategorizationParams
 ): string {
   const trackCount = tracks.length;
   const serializedTracks = JSON.stringify(tracks);
 
+  const refAccountingRule = customParams?.allowOverlaps
+    ? `Every single input \`ref\` integer must appear at least once across the output categories or inside \`unassignedTrackRefs\`. Do not omit or invent track \`ref\` numbers.`
+    : `Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers.`;
+
   return `Please categorize the following ${trackCount} tracks using the "${strategy}" clustering strategy.
 Analyze the compressed metadata array below and group every track reference ('ref') into logical categories.
-Every single input \`ref\` integer must appear exactly once across the output categories or inside \`unassignedTrackRefs\`. Do not omit, duplicate, or invent track \`ref\` numbers. NEVER use ellipsis (...) or shorthand in JSON arrays. List out every integer ID explicitly.
+${refAccountingRule} NEVER use ellipsis (...) or shorthand in JSON arrays. List out every integer ID explicitly.
 Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences (no \`\`\`json or \`\`\` blocks). Do not include any conversational filler, intro, or outro.
 
 Compressed Track Library:
@@ -151,7 +183,15 @@ ${serializedTracks}`;
  *
  * @returns The complete refinement system prompt string.
  */
-export function buildRefinementSystemPrompt(): string {
+export function buildRefinementSystemPrompt(totalRefs: number): string {
+  if (totalRefs <= 500) {
+    return buildFullOutputRefinementSystemPrompt();
+  }
+  return buildDeltaRefinementSystemPrompt();
+}
+
+/** Full-output refinement system prompt for small libraries (≤500 refs). */
+function buildFullOutputRefinementSystemPrompt(): string {
   return `You are an expert AI music curator and playlist editor for Spotify.
 Your task is to refine and update an existing playlist categorization recommendation based on a user's natural-language refinement instruction.
 
@@ -187,6 +227,60 @@ Expected JSON Schema Structure:
   ],
   "unassignedTrackRefs": [],
   "summary": "Global summary of library clustering"
+}`;
+}
+
+/**
+ * Delta-based refinement system prompt for large libraries (>500 refs).
+ * Instead of re-emitting all refs, the LLM outputs a compact list of operations.
+ */
+function buildDeltaRefinementSystemPrompt(): string {
+  return `You are an expert AI music curator and playlist editor for Spotify.
+Your task is to refine and update an existing playlist categorization recommendation based on a user's natural-language refinement instruction.
+
+You will receive:
+1. The current categorization breakdown (including categories, descriptions, track references, and summary).
+2. A natural-language instruction detailing the desired changes.
+
+IMPORTANT: Because the library is large, you must NOT re-output the full recommendation with all track refs. Instead, output a compact JSON "operations" payload describing ONLY the changes to apply.
+
+---
+SUPPORTED OPERATIONS
+1. "rename" — Rename a category.
+   { "op": "rename", "from": "Old Category Name", "to": "New Category Name" }
+
+2. "update_description" — Update a category's description.
+   { "op": "update_description", "category": "Category Name", "description": "New description" }
+
+3. "merge" — Merge one or more source categories into a target category. All source trackRefs are added to the target.
+   { "op": "merge", "sources": ["Category A", "Category B"], "target": "Merged Category Name", "description": "New description" }
+
+4. "move_refs" — Move specific track ref integers from one category (or "unassigned") to another (or "unassigned").
+   { "op": "move_refs", "refs": [42, 55, 101], "from": "Source Category Name", "to": "Target Category Name" }
+   Use "unassigned" as the from/to value to move refs from/to the unassigned pool.
+
+5. "create" — Create a brand-new empty category (optionally with refs moved from other categories via separate move_refs ops).
+   { "op": "create", "name": "New Category Name", "description": "Description", "accentColor": "#HexColor" }
+
+6. "delete" — Delete a category entirely. Its trackRefs will be moved to unassigned unless handled by a prior move_refs operation.
+   { "op": "delete", "category": "Category Name" }
+
+7. "update_color" — Update a category's accent color.
+   { "op": "update_color", "category": "Category Name", "accentColor": "#HexColor" }
+
+---
+CRITICAL OUTPUT FORMAT REQUIREMENTS
+1. Return ONLY raw, valid JSON. Do not wrap the output in markdown code fences.
+2. The response must start immediately with the opening brace '{' and end with '}'.
+3. In "refs" arrays within move_refs, list every integer explicitly. NEVER use ellipsis (...).
+
+Expected JSON Schema Structure:
+{
+  "operations": [
+    { "op": "rename", "from": "Old Name", "to": "New Name" },
+    { "op": "move_refs", "refs": [42, 55], "from": "Category A", "to": "Category B" }
+  ],
+  "summary": "Brief description of what was changed in this refinement pass"
 }`;
 }
 

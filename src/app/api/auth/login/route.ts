@@ -20,20 +20,12 @@ import {
   PKCE_COOKIE_MAX_AGE_SECONDS,
   PKCE_VERIFIER_COOKIE,
 } from "@/lib/spotify/auth";
-import type { AppError, SpotifyScope } from "@/types";
+import { SPOTIFY_SCOPES } from "@/lib/spotify/config";
+import type { AppError } from "@/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/**
- * Exactly the scopes this product needs: read the library and create/modify
- * both public and private playlists on the user's behalf.
- */
-const REQUESTED_SCOPES: readonly SpotifyScope[] = [
-  "user-library-read",
-  "playlist-modify-public",
-  "playlist-modify-private",
-];
 
 interface AuthCookieConfig {
   readonly clientId: string;
@@ -77,7 +69,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const authorizeUrl = buildAuthorizeUrl({
     clientId: config.clientId,
     redirectUri: config.redirectUri,
-    scopes: REQUESTED_SCOPES,
+    scopes: SPOTIFY_SCOPES,
     state,
     codeChallenge,
   });
